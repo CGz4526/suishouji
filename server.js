@@ -29,6 +29,14 @@ const ZHIPU_BASE_URL = (
   process.env.ZHIPU_BASE_URL || 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
 ).trim();
 
+const SILICONFLOW_API_KEY = (process.env.SILICONFLOW_API_KEY || '').trim();
+const SILICONFLOW_ASR_MODEL = (
+  process.env.SILICONFLOW_ASR_MODEL || 'FunAudioLLM/SenseVoiceSmall'
+).trim();
+const SILICONFLOW_ASR_URL = (
+  process.env.SILICONFLOW_ASR_URL || 'https://api.siliconflow.cn/v1/audio/transcriptions'
+).trim();
+
 const DATA_DIR = path.join(ROOT, 'data');
 const BACKUP_DIR = path.join(ROOT, 'backups');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
@@ -353,6 +361,56 @@ async function recognizeOrdersFromImages(images) {
   };
 }
 
+// ---------- SiliconFlow SenseVoiceSmall ASR ----------
+function guessAudioExt(mimeType) {
+  const m = String(mimeType || '').toLowerCase();
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'mp4';
+  if (m.includes('ogg')) return 'ogg';
+  if (m.includes('wav')) return 'wav';
+  if (m.includes('mpeg') || m.includes('mp3')) return 'mp3';
+  return 'webm';
+}
+
+async function transcribeAudio(audioBase64, mimeType) {
+  if (!SILICONFLOW_API_KEY) {
+    throw new Error('云端语音服务尚未配置，请在服务器 .env 中填入 SILICONFLOW_API_KEY');
+  }
+  const cleanB64 = String(audioBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+  if (!cleanB64) {
+    throw new Error('未收到有效音频数据');
+  }
+  const buffer = Buffer.from(cleanB64, 'base64');
+  if (buffer.length < 256) {
+    throw new Error('录音时间太短，请按住或说话时间长一点');
+  }
+  const safeMime = String(mimeType || 'audio/mp4').split(';')[0].trim() || 'audio/mp4';
+  const ext = guessAudioExt(safeMime);
+
+  const form = new FormData();
+  form.append('model', SILICONFLOW_ASR_MODEL);
+  form.append('file', new Blob([buffer], { type: safeMime }), `recording.${ext}`);
+
+  const resp = await fetch(SILICONFLOW_ASR_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${SILICONFLOW_API_KEY}`
+    },
+    body: form
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`语音识别接口失败 (${resp.status}) ${errText.slice(0, 160)}`);
+  }
+
+  const data = await resp.json();
+  // 去掉 SenseVoice 可能返回的 <|zh|><|NEUTRAL|> 等富文本标记
+  const text = String(data && data.text ? data.text : '')
+    .replace(/<\|[^|]*\|>/g, '')
+    .trim();
+  return text;
+}
+
 // ---------- Static File Server ----------
 function serveStatic(req, res, urlPath) {
   let cleanPath = urlPath === '/' ? '/index.html' : urlPath;
@@ -394,7 +452,9 @@ const server = http.createServer(async (req, res) => {
         mode: 'cloud',
         authRequired: Boolean(APP_PASSWORD),
         ocrConfigured: Boolean(ZHIPU_API_KEY),
-        model: ZHIPU_MODEL
+        model: ZHIPU_MODEL,
+        asrConfigured: Boolean(SILICONFLOW_API_KEY),
+        asrModel: SILICONFLOW_ASR_MODEL
       });
       return;
     }
@@ -440,6 +500,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === '/api/asr' && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      const body = await readJsonBody(req, 10 * 1024 * 1024);
+      const text = await transcribeAudio(body.audioBase64, body.mimeType);
+      sendJson(res, 200, { ok: true, text });
+      return;
+    }
+
     serveStatic(req, res, pathname);
   } catch (err) {
     sendJson(res, 500, { error: err.message || '服务器内部错误' });
@@ -450,4 +518,5 @@ server.listen(PORT, HOST, () => {
   console.log(`随手记后端已启动: http://${HOST}:${PORT}`);
   console.log(`- 访问密码保护: ${APP_PASSWORD ? '已开启' : '未设置（建议在 .env 中设置 APP_PASSWORD）'}`);
   console.log(`- 截图识别 API: ${ZHIPU_API_KEY ? `已配置 (${ZHIPU_MODEL})` : '未配置（请在 .env 中填入 ZHIPU_API_KEY）'}`);
+  console.log(`- 语音转写 API: ${SILICONFLOW_API_KEY ? `已配置 (${SILICONFLOW_ASR_MODEL})` : '未配置（请在 .env 中填入 SILICONFLOW_API_KEY）'}`);
 });

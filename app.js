@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.10';
+  const APP_VERSION = 'v1.11';
   const STORAGE_KEY = 'suishouji_expenses_v1';
   const SETTINGS_KEY = 'suishouji_settings_v1';
   const INIT_KEY = 'suishouji_initialized_v1';
@@ -219,7 +219,9 @@
       available: false,
       authRequired: false,
       ocrConfigured: false,
+      asrConfigured: false,
       model: '',
+      asrModel: '',
       token: localStorage.getItem(TOKEN_KEY) || '',
       syncing: false,
       lastSyncAt: 0,
@@ -369,6 +371,7 @@
       if (window.VoiceAdapter && window.VoiceAdapter.isListening()) {
         window.VoiceAdapter.stop();
       }
+      stopCloudRecording(true);
     } catch (_) {
       // ignore
     }
@@ -822,9 +825,13 @@
   }
 
   function openVoiceSheet() {
-    dom.voiceStatusText.textContent = window.VoiceAdapter.isSupported()
-      ? '点击麦克风说出花销和金额'
-      : '点下方文本框，使用输入法麦克风听写';
+    if (state.cloud.asrConfigured) {
+      dom.voiceStatusText.textContent = '点一下开始说话，再点一次自动转文字';
+    } else {
+      dom.voiceStatusText.textContent = window.VoiceAdapter.isSupported()
+        ? '点击麦克风说出花销和金额'
+        : '点下方文本框，使用输入法麦克风听写';
+    }
     updateVoiceParsed(dom.voiceTranscript.value);
     openSheet(dom.voiceSheet);
   }
@@ -1016,6 +1023,16 @@
     dom.voiceTriggerBtn.addEventListener('click', openVoiceSheet);
 
     dom.voiceRecordBtn.addEventListener('click', () => {
+      // 优先使用云端免费 SenseVoiceSmall 录音转写（兼容 iPhone Safari 与桌面 PWA，不卡死）
+      if (state.cloud.asrConfigured && navigator.mediaDevices && window.MediaRecorder) {
+        if (cloudRecorder && cloudRecorder.state === 'recording') {
+          stopCloudRecording(false);
+        } else {
+          startCloudRecording();
+        }
+        return;
+      }
+
       if (window.VoiceAdapter.isListening()) {
         window.VoiceAdapter.stop();
         setVoiceListeningUI(false);
@@ -1418,7 +1435,9 @@
       state.cloud.available = true;
       state.cloud.authRequired = Boolean(health.authRequired);
       state.cloud.ocrConfigured = Boolean(health.ocrConfigured);
+      state.cloud.asrConfigured = Boolean(health.asrConfigured);
       state.cloud.model = health.model || '';
+      state.cloud.asrModel = health.asrModel || '';
       updateCloudStatusUI();
 
       if (state.cloud.authRequired && !state.cloud.token) {
@@ -1507,6 +1526,147 @@
       setSyncDot('error');
       if (manual) showToast('同步失败，数据已先保存在本机');
     }
+  }
+
+  // ---------- Cloud ASR Recording (SiliconFlow SenseVoiceSmall) ----------
+  let cloudRecorder = null;
+  let cloudStream = null;
+  let cloudChunks = [];
+  let cloudRecTimer = null;
+  let cloudRecSec = 0;
+  let cloudRecCancelled = false;
+
+  function pickRecorderMimeType() {
+    if (!window.MediaRecorder || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+    const candidates = [
+      'audio/mp4',
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/ogg;codecs=opus'
+    ];
+    return candidates.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  }
+
+  function releaseCloudStream() {
+    clearInterval(cloudRecTimer);
+    cloudRecTimer = null;
+    if (cloudStream) {
+      cloudStream.getTracks().forEach((t) => {
+        try { t.stop(); } catch (_) {}
+      });
+      cloudStream = null;
+    }
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('音频读取失败'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function startCloudRecording() {
+    if (state.cloud.authRequired && !state.cloud.token) {
+      openSheet(dom.lockSheet);
+      return;
+    }
+    cloudRecCancelled = false;
+    cloudChunks = [];
+    cloudRecSec = 0;
+
+    try {
+      cloudStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (_) {
+      dom.voiceStatusText.textContent = '未获得麦克风权限，请在手机设置中允许访问麦克风。';
+      setVoiceListeningUI(false);
+      return;
+    }
+
+    try {
+      const mimeType = pickRecorderMimeType();
+      cloudRecorder = mimeType
+        ? new MediaRecorder(cloudStream, { mimeType })
+        : new MediaRecorder(cloudStream);
+
+      const usedMime = cloudRecorder.mimeType || mimeType || 'audio/mp4';
+
+      cloudRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) cloudChunks.push(ev.data);
+      };
+
+      cloudRecorder.onstop = async () => {
+        releaseCloudStream();
+        setVoiceListeningUI(false);
+        const cancelled = cloudRecCancelled;
+        const chunks = cloudChunks.slice();
+        cloudChunks = [];
+        cloudRecorder = null;
+        if (cancelled || chunks.length === 0) return;
+
+        dom.voiceStatusText.textContent = '正在识别语音…';
+        try {
+          const blob = new Blob(chunks, { type: usedMime });
+          const audioBase64 = await blobToBase64(blob);
+          const res = await fetch('./api/asr', {
+            method: 'POST',
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ audioBase64, mimeType: usedMime })
+          });
+          const data = await res.json();
+          if (res.status === 401) {
+            state.cloud.token = '';
+            localStorage.removeItem(TOKEN_KEY);
+            openSheet(dom.lockSheet);
+            return;
+          }
+          if (!res.ok) throw new Error(data.error || '识别失败');
+          const text = String(data.text || '').trim();
+          if (!text) {
+            dom.voiceStatusText.textContent = '没听清，请再说一遍';
+            return;
+          }
+          dom.voiceTranscript.value = text;
+          updateVoiceParsed(text);
+          dom.voiceStatusText.textContent = '识别完成，请确认';
+        } catch (err) {
+          dom.voiceStatusText.textContent = `识别失败：${err.message}`;
+        }
+      };
+
+      cloudRecorder.start();
+      setVoiceListeningUI(true);
+      dom.voiceStatusText.textContent = '正在录音 0s…（再点一下结束识别）';
+      cloudRecTimer = setInterval(() => {
+        cloudRecSec += 1;
+        dom.voiceStatusText.textContent = `正在录音 ${cloudRecSec}s…（再点一下结束识别）`;
+        if (cloudRecSec >= 20) {
+          stopCloudRecording(false);
+        }
+      }, 1000);
+    } catch (_) {
+      releaseCloudStream();
+      setVoiceListeningUI(false);
+      dom.voiceStatusText.textContent = '启动录音失败，请点下方文本框使用输入法麦克风。';
+    }
+  }
+
+  function stopCloudRecording(cancel) {
+    cloudRecCancelled = Boolean(cancel);
+    clearInterval(cloudRecTimer);
+    cloudRecTimer = null;
+    if (cloudRecorder && cloudRecorder.state === 'recording') {
+      try {
+        cloudRecorder.stop();
+        return;
+      } catch (_) {
+        // fallback cleanup below
+      }
+    }
+    releaseCloudStream();
+    cloudRecorder = null;
+    setVoiceListeningUI(false);
   }
 
   // ---------- OCR Image Compression & Rendering ----------
