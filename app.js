@@ -1,6 +1,7 @@
 (function () {
   'use strict';
 
+  const APP_VERSION = 'v1.7';
   const STORAGE_KEY = 'suishouji_expenses_v1';
   const SETTINGS_KEY = 'suishouji_settings_v1';
   const INIT_KEY = 'suishouji_initialized_v1';
@@ -276,6 +277,9 @@
     ocrItemsList: $('ocrItemsList'),
     ocrConfirmBtn: $('ocrConfirmBtn'),
     cloudStatusDesc: $('cloudStatusDesc'),
+    versionBadge: $('versionBadge'),
+    syncDot: $('syncDot'),
+    versionText: $('versionText'),
     syncNowBtn: $('syncNowBtn'),
     logoutCloudBtn: $('logoutCloudBtn'),
     lockSheet: $('lockSheet'),
@@ -1129,6 +1133,19 @@
       pushCloudData(true);
     });
 
+    if (dom.versionBadge) {
+      dom.versionBadge.addEventListener('click', () => {
+        if (!state.cloud.available) {
+          showToast(`当前版本 ${APP_VERSION} · 本地模式`);
+          return;
+        }
+        const timeStr = state.cloud.lastSyncAt
+          ? new Date(state.cloud.lastSyncAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+          : '尚未同步';
+        showToast(`${APP_VERSION} · 云端同步 ${timeStr}`);
+      });
+    }
+
     dom.logoutCloudBtn.addEventListener('click', () => {
       state.cloud.token = '';
       localStorage.removeItem(TOKEN_KEY);
@@ -1347,10 +1364,17 @@
     return h;
   }
 
+  function setSyncDot(status) {
+    if (!dom.syncDot) return;
+    dom.syncDot.className = 'sync-dot' + (status ? ` ${status}` : '');
+  }
+
   function updateCloudStatusUI() {
+    if (dom.versionText) dom.versionText.textContent = APP_VERSION;
     if (!dom.cloudStatusDesc) return;
     if (!state.cloud.available) {
-      dom.cloudStatusDesc.textContent = '当前为本地模式，数据保存在本设备浏览器中。';
+      dom.cloudStatusDesc.textContent = `当前版本 ${APP_VERSION} · 本地模式，数据保存在本设备浏览器中。`;
+      setSyncDot('');
       dom.syncNowBtn.classList.add('hidden');
       dom.logoutCloudBtn.classList.add('hidden');
       return;
@@ -1359,7 +1383,8 @@
       ? new Date(state.cloud.lastSyncAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
       : '尚未同步';
     const ocrText = state.cloud.ocrConfigured ? '截图识别已开启' : '截图识别未启用';
-    dom.cloudStatusDesc.textContent = `已连接云端（上次同步 ${timeStr}） · ${ocrText}`;
+    dom.cloudStatusDesc.textContent = `版本 ${APP_VERSION} · 已连接云端（上次同步 ${timeStr}） · ${ocrText}`;
+    setSyncDot(state.cloud.syncing ? 'syncing' : state.cloud.lastSyncAt ? 'synced' : '');
     dom.syncNowBtn.classList.remove('hidden');
     dom.logoutCloudBtn.classList.toggle('hidden', !state.cloud.authRequired);
   }
@@ -1422,6 +1447,7 @@
   function scheduleCloudSync() {
     if (!state.cloud.available) return;
     if (state.cloud.authRequired && !state.cloud.token) return;
+    setSyncDot('syncing');
     clearTimeout(state.cloud.syncTimer);
     state.cloud.syncTimer = setTimeout(() => pushCloudData(false), 600);
   }
@@ -1432,6 +1458,8 @@
       if (manual) openSheet(dom.lockSheet);
       return;
     }
+    state.cloud.syncing = true;
+    setSyncDot('syncing');
     try {
       const res = await fetch('./api/data', {
         method: 'PUT',
@@ -1439,17 +1467,22 @@
         body: JSON.stringify({ expenses: state.expenses, settings: state.settings })
       });
       if (res.status === 401) {
+        state.cloud.syncing = false;
         state.cloud.token = '';
         localStorage.removeItem(TOKEN_KEY);
+        setSyncDot('error');
         openSheet(dom.lockSheet);
         return;
       }
       if (!res.ok) throw new Error('sync failed');
       const data = await res.json();
+      state.cloud.syncing = false;
       state.cloud.lastSyncAt = Number(data.updatedAt || Date.now());
       updateCloudStatusUI();
       if (manual) showToast('已同步到云服务器');
     } catch (_) {
+      state.cloud.syncing = false;
+      setSyncDot('error');
       if (manual) showToast('同步失败，数据已先保存在本机');
     }
   }
