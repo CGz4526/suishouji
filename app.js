@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.8';
+  const APP_VERSION = 'v1.9';
   const STORAGE_KEY = 'suishouji_expenses_v1';
   const SETTINGS_KEY = 'suishouji_settings_v1';
   const INIT_KEY = 'suishouji_initialized_v1';
@@ -280,7 +280,8 @@
     versionBadge: $('versionBadge'),
     syncDot: $('syncDot'),
     versionText: $('versionText'),
-    syncNowBtn: $('syncNowBtn'),
+    pullCloudBtn: $('pullCloudBtn'),
+    pushCloudBtn: $('pushCloudBtn'),
     logoutCloudBtn: $('logoutCloudBtn'),
     lockSheet: $('lockSheet'),
     lockForm: $('lockForm'),
@@ -364,9 +365,17 @@
     if (!keepBackdrop) {
       dom.sheetBackdrop.classList.add('hidden');
     }
-    if (window.VoiceAdapter && window.VoiceAdapter.isListening()) {
-      window.VoiceAdapter.stop();
+    try {
+      if (window.VoiceAdapter && window.VoiceAdapter.isListening()) {
+        window.VoiceAdapter.stop();
+      }
+    } catch (_) {
+      // ignore
+    }
+    try {
       setVoiceListeningUI(false);
+    } catch (_) {
+      // ignore
     }
   }
 
@@ -815,7 +824,7 @@
   function openVoiceSheet() {
     dom.voiceStatusText.textContent = window.VoiceAdapter.isSupported()
       ? '点击麦克风说出花销和金额'
-      : '当前浏览器暂不支持麦克风输入，可直接编辑下方文本';
+      : '点下方文本框，使用输入法麦克风听写';
     updateVoiceParsed(dom.voiceTranscript.value);
     openSheet(dom.voiceSheet);
   }
@@ -1129,7 +1138,17 @@
       openSheet(dom.settingsSheet);
     });
 
-    dom.syncNowBtn.addEventListener('click', () => {
+    dom.pullCloudBtn.addEventListener('click', async () => {
+      if (!confirm('从云端拉取会用服务器最新数据覆盖本机当前列表，确定继续吗？')) return;
+      const ok = await pullCloudData(true);
+      if (ok) {
+        showToast('已从云端拉取最新数据');
+        closeAllSheets();
+      }
+    });
+
+    dom.pushCloudBtn.addEventListener('click', () => {
+      if (!confirm(`上传本机当前 ${state.expenses.length} 条记录到云端（将覆盖云端旧数据），确定继续吗？`)) return;
       pushCloudData(true);
     });
 
@@ -1373,19 +1392,20 @@
     if (dom.versionText) dom.versionText.textContent = APP_VERSION;
     if (!dom.cloudStatusDesc) return;
     if (!state.cloud.available) {
-      dom.cloudStatusDesc.textContent = `当前版本 ${APP_VERSION} · 本地模式，数据保存在本设备浏览器中。`;
+      dom.cloudStatusDesc.textContent = `${APP_VERSION} · 本地模式`;
       setSyncDot('');
-      dom.syncNowBtn.classList.add('hidden');
+      dom.pullCloudBtn.classList.add('hidden');
+      dom.pushCloudBtn.classList.add('hidden');
       dom.logoutCloudBtn.classList.add('hidden');
       return;
     }
     const timeStr = state.cloud.lastSyncAt
       ? new Date(state.cloud.lastSyncAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-      : '尚未同步';
-    const ocrText = state.cloud.ocrConfigured ? '截图识别已开启' : '截图识别未启用';
-    dom.cloudStatusDesc.textContent = `版本 ${APP_VERSION} · 已连接云端（上次同步 ${timeStr}） · ${ocrText}`;
+      : '未同步';
+    dom.cloudStatusDesc.textContent = `${APP_VERSION} · 上次 ${timeStr}（本机 ${state.expenses.length} 笔）`;
     setSyncDot(state.cloud.syncing ? 'syncing' : state.cloud.lastSyncAt ? 'synced' : '');
-    dom.syncNowBtn.classList.remove('hidden');
+    dom.pullCloudBtn.classList.remove('hidden');
+    dom.pushCloudBtn.classList.remove('hidden');
     dom.logoutCloudBtn.classList.toggle('hidden', !state.cloud.authRequired);
   }
 
@@ -1411,20 +1431,20 @@
     }
   }
 
-  async function pullCloudData() {
-    if (!state.cloud.available) return;
+  async function pullCloudData(manual) {
+    if (!state.cloud.available) return false;
     try {
       const res = await fetch('./api/data', { headers: authHeaders(), cache: 'no-store' });
       if (res.status === 401) {
         state.cloud.token = '';
         localStorage.removeItem(TOKEN_KEY);
         openSheet(dom.lockSheet);
-        return;
+        return false;
       }
-      if (!res.ok) return;
+      if (!res.ok) throw new Error('pull failed');
       const data = await res.json();
       const cloudExpenses = Array.isArray(data.expenses) ? data.expenses : [];
-      if (cloudExpenses.length > 0 || Number(data.updatedAt || 0) > 0) {
+      if (manual || cloudExpenses.length > 0 || Number(data.updatedAt || 0) > 0) {
         state.expenses = cloudExpenses;
         if (data.settings && typeof data.settings === 'object') {
           state.settings = { ...state.settings, ...data.settings };
@@ -1439,8 +1459,10 @@
         await pushCloudData(false);
       }
       updateCloudStatusUI();
+      return true;
     } catch (_) {
-      // offline fallback
+      if (manual) showToast('拉取失败，请检查网络');
+      return false;
     }
   }
 

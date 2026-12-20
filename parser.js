@@ -11,8 +11,8 @@
   const CATEGORIES = [
     {
       id: 'food',
-      name: '餐饮',
-      emoji: '🍜',
+      name: '饮食',
+      emoji: '🍽️',
       color: '#F59E0B',
       keywords: [
         '饭', '餐', '面', '粉', '粥', '外卖', '美团', '饿了么', '火锅', '烧烤', '烤肉',
