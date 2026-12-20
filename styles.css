@@ -1437,11 +1437,24 @@ textarea {
 .form-group input[type="text"],
 .form-group input[type="date"] {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: 44px;
+  display: block;
+  box-sizing: border-box;
   border: 1px solid var(--border);
   background: var(--surface-muted);
   border-radius: 12px;
-  padding: 11px 12px;
+  padding: 10px 12px;
+  line-height: 22px;
   outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.form-group input[type="date"] {
+  overflow: hidden;
+  text-align: left;
 }
 
 .form-group input:focus {
@@ -1478,8 +1491,18 @@ textarea {
 
 .form-row-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
   gap: 10px;
+}
+
+.form-row-2 > * {
+  min-width: 0;
+}
+
+@media (max-width: 360px) {
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
 }
 
 .category-grid {
@@ -1871,12 +1894,16 @@ textarea {
 }
 
 .ocr-edit-date {
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--border);
   background: var(--surface);
   border-radius: 7px;
   padding: 2px 5px;
   font-size: 12px;
   color: var(--text-secondary);
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .lock-error {
