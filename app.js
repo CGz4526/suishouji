@@ -1,0 +1,1174 @@
+(function () {
+  'use strict';
+
+  const STORAGE_KEY = 'suishouji_expenses_v1';
+  const SETTINGS_KEY = 'suishouji_settings_v1';
+  const INIT_KEY = 'suishouji_initialized_v1';
+
+  const DEFAULT_QUICK_TAGS = ['午饭', '晚饭', '咖啡', '奶茶', '打车', '买菜', '运动', '电影'];
+
+  const THEMES = [
+    {
+      id: 'blue',
+      name: '蔚蓝',
+      accent: '#2563EB',
+      dark: '#1D4ED8',
+      soft: 'rgba(37, 99, 235, 0.11)',
+      grad: 'linear-gradient(135deg, #2563EB 0%, #4F46E5 100%)',
+      shadow: 'rgba(37, 99, 235, 0.28)',
+      ring: 'rgba(37, 99, 235, 0.35)',
+      border: 'rgba(37, 99, 235, 0.24)',
+      toast: '#60A5FA'
+    },
+    {
+      id: 'obsidian',
+      name: '曜石黑',
+      accent: '#1F2937',
+      dark: '#111827',
+      soft: 'rgba(31, 41, 55, 0.09)',
+      grad: 'linear-gradient(135deg, #27272A 0%, #111827 100%)',
+      shadow: 'rgba(17, 24, 39, 0.26)',
+      ring: 'rgba(31, 41, 55, 0.3)',
+      border: 'rgba(31, 41, 55, 0.2)',
+      toast: '#D1D5DB'
+    },
+    {
+      id: 'coral',
+      name: '暖橘',
+      accent: '#F97316',
+      dark: '#EA580C',
+      soft: 'rgba(249, 115, 22, 0.12)',
+      grad: 'linear-gradient(135deg, #FB923C 0%, #EA580C 100%)',
+      shadow: 'rgba(249, 115, 22, 0.28)',
+      ring: 'rgba(249, 115, 22, 0.35)',
+      border: 'rgba(249, 115, 22, 0.24)',
+      toast: '#FDBA74'
+    },
+    {
+      id: 'violet',
+      name: '暮紫',
+      accent: '#7C3AED',
+      dark: '#6D28D9',
+      soft: 'rgba(124, 58, 237, 0.11)',
+      grad: 'linear-gradient(135deg, #8B5CF6 0%, #6366F1 100%)',
+      shadow: 'rgba(124, 58, 237, 0.28)',
+      ring: 'rgba(124, 58, 237, 0.35)',
+      border: 'rgba(124, 58, 237, 0.24)',
+      toast: '#C4B5FD'
+    },
+    {
+      id: 'rose',
+      name: '樱粉',
+      accent: '#EC4899',
+      dark: '#DB2777',
+      soft: 'rgba(236, 72, 153, 0.11)',
+      grad: 'linear-gradient(135deg, #F472B6 0%, #E11D48 100%)',
+      shadow: 'rgba(236, 72, 153, 0.26)',
+      ring: 'rgba(236, 72, 153, 0.35)',
+      border: 'rgba(236, 72, 153, 0.24)',
+      toast: '#F9A8D4'
+    },
+    {
+      id: 'emerald',
+      name: '翡翠',
+      accent: '#10B981',
+      dark: '#059669',
+      soft: 'rgba(16, 185, 129, 0.12)',
+      grad: 'linear-gradient(135deg, #10B981 0%, #059669 100%)',
+      shadow: 'rgba(16, 185, 129, 0.26)',
+      ring: 'rgba(16, 185, 129, 0.35)',
+      border: 'rgba(16, 185, 129, 0.24)',
+      toast: '#34D399'
+    }
+  ];
+
+  function applyTheme(themeId) {
+    const theme = THEMES.find((t) => t.id === themeId) || THEMES[0];
+    const root = document.documentElement.style;
+    root.setProperty('--accent', theme.accent);
+    root.setProperty('--accent-dark', theme.dark);
+    root.setProperty('--accent-soft', theme.soft);
+    root.setProperty('--accent-grad', theme.grad);
+    root.setProperty('--accent-shadow', theme.shadow);
+    root.setProperty('--accent-ring', theme.ring);
+    root.setProperty('--accent-border', theme.border);
+    root.setProperty('--accent-toast', theme.toast);
+    return theme.id;
+  }
+
+  // ---------- Helpers ----------
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function toDateStr(d) {
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function getTodayStr() {
+    return toDateStr(new Date());
+  }
+
+  function getOffsetDateStr(offsetDays) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return toDateStr(d);
+  }
+
+  function formatMoney(n) {
+    const val = Number(n) || 0;
+    return val.toLocaleString('zh-CN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+  }
+
+  function formatMoneyShort(n) {
+    const val = Number(n) || 0;
+    return Number.isInteger(val) ? String(val) : val.toFixed(2).replace(/0$/, '');
+  }
+
+  function formatDateHeading(dateStr) {
+    const today = getTodayStr();
+    const yesterday = getOffsetDateStr(-1);
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    if (dateStr === today) return `今天 · ${m}月${d}日`;
+    if (dateStr === yesterday) return `昨天 · ${m}月${d}日`;
+    return `${m}月${d}日 ${weekdays[dt.getDay()]}`;
+  }
+
+  function generateId() {
+    return `exp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // ---------- Storage ----------
+  function loadExpenses() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {
+      // ignore
+    }
+    if (!localStorage.getItem(INIT_KEY)) {
+      const seed = [
+        { id: generateId(), name: '午饭 · 牛肉面', price: 28, category: 'food', date: getTodayStr(), note: '', createdAt: Date.now() - 3600_000 },
+        { id: generateId(), name: '瑞幸咖啡', price: 19.9, category: 'drink', date: getTodayStr(), note: '', createdAt: Date.now() - 7200_000 },
+        { id: generateId(), name: '打车', price: 34.5, category: 'transport', date: getOffsetDateStr(-1), note: '', createdAt: Date.now() - 86400_000 },
+        { id: generateId(), name: '超市买水果', price: 52, category: 'groceries', date: getOffsetDateStr(-1), note: '', createdAt: Date.now() - 90000_000 }
+      ];
+      localStorage.setItem(INIT_KEY, '1');
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+      return seed;
+    }
+    return [];
+  }
+
+  function saveExpenses() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.expenses));
+  }
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (raw) return { budget: 0, theme: 'blue', ...JSON.parse(raw) };
+    } catch (_) {
+      // ignore
+    }
+    return { budget: 0, theme: 'blue' };
+  }
+
+  function saveSettings() {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+  }
+
+  // ---------- State ----------
+  const now = new Date();
+  const state = {
+    expenses: loadExpenses(),
+    settings: loadSettings(),
+    view: 'list', // 'list' | 'stats'
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    pickerYear: now.getFullYear(),
+    search: '',
+    categoryFilter: 'all',
+    editingCategory: 'food',
+    voiceParsed: null,
+    lastAddedId: null,
+    openSwipeEl: null,
+    undoItem: null,
+    toastTimer: null
+  };
+
+  // ---------- DOM Refs ----------
+  const $ = (id) => document.getElementById(id);
+  const dom = {
+    currentMonthLabel: $('currentMonthLabel'),
+    monthPickerBtn: $('monthPickerBtn'),
+    tabList: $('tabList'),
+    tabStats: $('tabStats'),
+    settingsBtn: $('settingsBtn'),
+    viewList: $('viewList'),
+    viewStats: $('viewStats'),
+    monthTotal: $('monthTotal'),
+    todayTotal: $('todayTotal'),
+    monthCount: $('monthCount'),
+    budgetBarWrap: $('budgetBarWrap'),
+    budgetText: $('budgetText'),
+    budgetPercent: $('budgetPercent'),
+    budgetFill: $('budgetFill'),
+    searchInput: $('searchInput'),
+    clearSearchBtn: $('clearSearchBtn'),
+    categoryFilterChips: $('categoryFilterChips'),
+    expenseList: $('expenseList'),
+    emptyState: $('emptyState'),
+    statsMonthTotal: $('statsMonthTotal'),
+    statsDailyAvg: $('statsDailyAvg'),
+    donutChart: $('donutChart'),
+    categoryBreakdown: $('categoryBreakdown'),
+    dailyBarChart: $('dailyBarChart'),
+    statsPeakDay: $('statsPeakDay'),
+    topExpenses: $('topExpenses'),
+    quickChips: $('quickChips'),
+    quickForm: $('quickForm'),
+    quickName: $('quickName'),
+    quickPrice: $('quickPrice'),
+    parsePreview: $('parsePreview'),
+    parsePreviewText: $('parsePreviewText'),
+    voiceTriggerBtn: $('voiceTriggerBtn'),
+    toast: $('toast'),
+    toastText: $('toastText'),
+    toastAction: $('toastAction'),
+    sheetBackdrop: $('sheetBackdrop'),
+    voiceSheet: $('voiceSheet'),
+    voiceRecordBtn: $('voiceRecordBtn'),
+    voiceWave: $('voiceWave'),
+    voiceStatusText: $('voiceStatusText'),
+    voiceAdapterBadge: $('voiceAdapterBadge'),
+    voiceTranscript: $('voiceTranscript'),
+    voiceParsedCard: $('voiceParsedCard'),
+    parsedCatIcon: $('parsedCatIcon'),
+    parsedName: $('parsedName'),
+    parsedCatName: $('parsedCatName'),
+    parsedPrice: $('parsedPrice'),
+    voiceEditBtn: $('voiceEditBtn'),
+    voiceConfirmBtn: $('voiceConfirmBtn'),
+    editSheet: $('editSheet'),
+    editSheetTitle: $('editSheetTitle'),
+    editForm: $('editForm'),
+    editId: $('editId'),
+    editPrice: $('editPrice'),
+    editName: $('editName'),
+    editCategoryGrid: $('editCategoryGrid'),
+    editDate: $('editDate'),
+    editNote: $('editNote'),
+    deleteItemBtn: $('deleteItemBtn'),
+    monthSheet: $('monthSheet'),
+    prevYearBtn: $('prevYearBtn'),
+    nextYearBtn: $('nextYearBtn'),
+    pickerYearLabel: $('pickerYearLabel'),
+    monthGrid: $('monthGrid'),
+    settingsSheet: $('settingsSheet'),
+    budgetInput: $('budgetInput'),
+    themeSwatchGrid: $('themeSwatchGrid'),
+    exportCsvBtn: $('exportCsvBtn'),
+    exportJsonBtn: $('exportJsonBtn'),
+    importJsonInput: $('importJsonInput'),
+    clearAllBtn: $('clearAllBtn')
+  };
+
+  // ---------- Toast ----------
+  function showToast(text, actionLabel, onAction) {
+    clearTimeout(state.toastTimer);
+    dom.toastText.textContent = text;
+    if (actionLabel && onAction) {
+      dom.toastAction.textContent = actionLabel;
+      dom.toastAction.classList.remove('hidden');
+      dom.toastAction.onclick = () => {
+        onAction();
+        hideToast();
+      };
+    } else {
+      dom.toastAction.classList.add('hidden');
+      dom.toastAction.onclick = null;
+    }
+    dom.toast.classList.remove('hidden');
+    state.toastTimer = setTimeout(hideToast, actionLabel ? 4200 : 2200);
+  }
+
+  function hideToast() {
+    dom.toast.classList.add('hidden');
+    clearTimeout(state.toastTimer);
+  }
+
+  // ---------- Sheets ----------
+  function openSheet(sheetEl) {
+    closeAllSheets(true);
+    dom.sheetBackdrop.classList.remove('hidden');
+    sheetEl.classList.remove('hidden');
+  }
+
+  function closeAllSheets(keepBackdrop) {
+    [dom.voiceSheet, dom.editSheet, dom.monthSheet, dom.settingsSheet].forEach((s) => {
+      s.classList.add('hidden');
+    });
+    if (!keepBackdrop) {
+      dom.sheetBackdrop.classList.add('hidden');
+    }
+    if (window.VoiceAdapter && window.VoiceAdapter.isListening()) {
+      window.VoiceAdapter.stop();
+      setVoiceListeningUI(false);
+    }
+  }
+
+  // ---------- Filtering & Computations ----------
+  function getMonthKey(y, m) {
+    return `${y}-${pad2(m)}`;
+  }
+
+  function getMonthExpenses() {
+    const key = getMonthKey(state.year, state.month);
+    return state.expenses
+      .filter((item) => item.date && item.date.startsWith(key))
+      .sort((a, b) => {
+        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
+  }
+
+  function getFilteredExpenses(monthItems) {
+    const kw = state.search.trim().toLowerCase();
+    return monthItems.filter((item) => {
+      if (state.categoryFilter !== 'all' && item.category !== state.categoryFilter) {
+        return false;
+      }
+      if (kw) {
+        const cat = ExpenseParser.getCategory(item.category);
+        const hay = `${item.name} ${item.note || ''} ${cat.name}`.toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+  }
+
+  // ---------- Render ----------
+  function render() {
+    dom.currentMonthLabel.textContent = `${state.year}年${state.month}月`;
+    const monthItems = getMonthExpenses();
+
+    renderCategoryFilters();
+    renderQuickChips();
+    renderSummary(monthItems);
+
+    if (state.view === 'list') {
+      dom.viewList.classList.remove('hidden');
+      dom.viewStats.classList.add('hidden');
+      renderList(monthItems);
+    } else {
+      dom.viewList.classList.add('hidden');
+      dom.viewStats.classList.remove('hidden');
+      renderStats(monthItems);
+    }
+  }
+
+  function renderSummary(monthItems) {
+    const total = monthItems.reduce((sum, i) => sum + Number(i.price || 0), 0);
+    const todayStr = getTodayStr();
+    const todaySum = state.expenses
+      .filter((i) => i.date === todayStr)
+      .reduce((sum, i) => sum + Number(i.price || 0), 0);
+
+    dom.monthTotal.textContent = formatMoney(total);
+    dom.todayTotal.textContent = `¥${formatMoney(todaySum)}`;
+    dom.monthCount.textContent = `${monthItems.length} 笔`;
+
+    const budget = Number(state.settings.budget || 0);
+    if (budget > 0) {
+      dom.budgetBarWrap.classList.remove('hidden');
+      const pct = Math.round((total / budget) * 100);
+      const remain = budget - total;
+      dom.budgetText.textContent =
+        remain >= 0
+          ? `预算 ¥${formatMoneyShort(budget)} · 剩 ¥${formatMoneyShort(remain)}`
+          : `预算 ¥${formatMoneyShort(budget)} · 超支 ¥${formatMoneyShort(Math.abs(remain))}`;
+      dom.budgetPercent.textContent = `${pct}%`;
+      dom.budgetFill.style.width = `${Math.min(100, pct)}%`;
+      dom.budgetFill.className = 'budget-fill' + (pct > 100 ? ' over' : pct >= 80 ? ' warn' : '');
+    } else {
+      dom.budgetBarWrap.classList.add('hidden');
+    }
+  }
+
+  function renderCategoryFilters() {
+    const items = [{ id: 'all', name: '全部' }, ...ExpenseParser.CATEGORIES.map((c) => ({ id: c.id, name: `${c.emoji} ${c.name}` }))];
+    dom.categoryFilterChips.innerHTML = items
+      .map(
+        (c) =>
+          `<button type="button" class="filter-chip${state.categoryFilter === c.id ? ' active' : ''}" data-cat="${c.id}">${escapeHtml(c.name)}</button>`
+      )
+      .join('');
+  }
+
+  function renderQuickChips() {
+    const freq = new Map();
+    for (const item of state.expenses) {
+      const clean = (item.name || '').split(/[·\s]/)[0].trim();
+      if (!clean || clean.length > 6) continue;
+      freq.set(clean, (freq.get(clean) || 0) + 1);
+    }
+    const sortedUser = [...freq.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([name]) => name);
+
+    const tags = [...new Set([...sortedUser.slice(0, 6), ...DEFAULT_QUICK_TAGS])].slice(0, 10);
+    dom.quickChips.innerHTML = tags
+      .map((t) => {
+        const cat = ExpenseParser.getCategory(ExpenseParser.detectCategory(t));
+        return `<button type="button" class="q-chip" data-tag="${escapeHtml(t)}"><span>${cat.emoji}</span><span>${escapeHtml(t)}</span></button>`;
+      })
+      .join('');
+  }
+
+  function renderList(monthItems) {
+    const filtered = getFilteredExpenses(monthItems);
+    if (filtered.length === 0) {
+      dom.expenseList.innerHTML = '';
+      dom.emptyState.classList.remove('hidden');
+      return;
+    }
+    dom.emptyState.classList.add('hidden');
+
+    const groups = new Map();
+    for (const item of filtered) {
+      if (!groups.has(item.date)) groups.set(item.date, []);
+      groups.get(item.date).push(item);
+    }
+
+    const html = [...groups.entries()]
+      .map(([date, list]) => {
+        const daySum = list.reduce((s, i) => s + Number(i.price || 0), 0);
+        const rows = list
+          .map((item) => {
+            const cat = ExpenseParser.getCategory(item.category);
+            const justAdded = item.id === state.lastAddedId ? ' just-added' : '';
+            const sub = item.note ? `${cat.name} · ${item.note}` : cat.name;
+            return `
+              <div class="expense-row-wrap${justAdded}" data-id="${escapeHtml(item.id)}">
+                <button class="swipe-delete-btn" type="button" data-del-id="${escapeHtml(item.id)}">删除</button>
+                <div class="expense-row" data-edit-id="${escapeHtml(item.id)}">
+                  <div class="expense-left">
+                    <div class="cat-badge">${cat.emoji}</div>
+                    <div class="expense-meta">
+                      <div class="expense-name">${escapeHtml(item.name)}</div>
+                      <div class="expense-sub">${escapeHtml(sub)}</div>
+                    </div>
+                  </div>
+                  <div class="expense-price">${formatMoney(item.price)}</div>
+                </div>
+              </div>`;
+          })
+          .join('');
+        return `
+          <div class="day-group">
+            <div class="day-header">
+              <span>${formatDateHeading(date)}</span>
+              <span class="day-total">¥${formatMoney(daySum)}</span>
+            </div>
+            <div class="day-card">${rows}</div>
+          </div>`;
+      })
+      .join('');
+
+    dom.expenseList.innerHTML = html;
+    state.lastAddedId = null;
+    state.openSwipeEl = null;
+    bindSwipeRows();
+  }
+
+  function bindSwipeRows() {
+    const rows = dom.expenseList.querySelectorAll('.expense-row');
+    rows.forEach((row) => {
+      let startX = 0;
+      let startY = 0;
+      let currentX = 0;
+      let dragging = false;
+      let moved = false;
+
+      row.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        currentX = 0;
+        dragging = false;
+        moved = false;
+        if (state.openSwipeEl && state.openSwipeEl !== row) {
+          state.openSwipeEl.style.transform = 'translateX(0)';
+          state.openSwipeEl = null;
+        }
+      }, { passive: true });
+
+      row.addEventListener('touchmove', (e) => {
+        const dx = e.touches[0].clientX - startX;
+        const dy = e.touches[0].clientY - startY;
+        if (!dragging) {
+          if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+            dragging = true;
+            row.classList.add('dragging');
+          } else {
+            return;
+          }
+        }
+        moved = true;
+        const clamped = Math.max(-84, Math.min(0, dx));
+        currentX = clamped;
+        row.style.transform = `translateX(${clamped}px)`;
+      }, { passive: true });
+
+      row.addEventListener('touchend', () => {
+        row.classList.remove('dragging');
+        if (!dragging) return;
+        if (currentX < -42) {
+          row.style.transform = 'translateX(-78px)';
+          state.openSwipeEl = row;
+        } else {
+          row.style.transform = 'translateX(0)';
+          if (state.openSwipeEl === row) state.openSwipeEl = null;
+        }
+        if (moved) {
+          row.dataset.skipClick = '1';
+          setTimeout(() => delete row.dataset.skipClick, 250);
+        }
+      });
+    });
+  }
+
+  function renderStats(monthItems) {
+    const total = monthItems.reduce((s, i) => s + Number(i.price || 0), 0);
+    dom.statsMonthTotal.textContent = formatMoney(total);
+
+    const daysInMonth = new Date(state.year, state.month, 0).getDate();
+    const isCurrentMonth = state.year === now.getFullYear() && state.month === now.getMonth() + 1;
+    const elapsedDays = isCurrentMonth ? Math.max(1, now.getDate()) : daysInMonth;
+    dom.statsDailyAvg.textContent = `¥${formatMoney(total / elapsedDays)}`;
+
+    // Category breakdown
+    const catTotals = new Map();
+    for (const item of monthItems) {
+      catTotals.set(item.category, (catTotals.get(item.category) || 0) + Number(item.price || 0));
+    }
+    const sortedCats = [...catTotals.entries()]
+      .map(([id, value]) => ({ ...ExpenseParser.getCategory(id), value }))
+      .sort((a, b) => b.value - a.value);
+
+    // SVG Donut
+    const radius = 64;
+    const circumference = 2 * Math.PI * radius;
+    if (total <= 0) {
+      dom.donutChart.innerHTML = `
+        <svg viewBox="0 0 160 160">
+          <circle cx="80" cy="80" r="${radius}" fill="none" stroke="#E5E5EA" stroke-width="20"></circle>
+        </svg>
+        <div class="donut-center">
+          <span class="donut-center-label">暂无数据</span>
+          <span class="donut-center-val">¥0</span>
+        </div>`;
+      dom.categoryBreakdown.innerHTML = '';
+    } else {
+      let offset = 0;
+      const segments = sortedCats
+        .map((c) => {
+          const frac = c.value / total;
+          const dash = Math.max(0, frac * circumference - (sortedCats.length > 1 ? 2 : 0));
+          const el = `<circle cx="80" cy="80" r="${radius}" fill="none" stroke="${c.color}" stroke-width="20" stroke-dasharray="${dash} ${circumference}" stroke-dashoffset="${-offset}"></circle>`;
+          offset += frac * circumference;
+          return el;
+        })
+        .join('');
+
+      dom.donutChart.innerHTML = `
+        <svg viewBox="0 0 160 160">${segments}</svg>
+        <div class="donut-center">
+          <span class="donut-center-label">${sortedCats[0].name}最高</span>
+          <span class="donut-center-val">${Math.round((sortedCats[0].value / total) * 100)}%</span>
+        </div>`;
+
+      dom.categoryBreakdown.innerHTML = sortedCats
+        .map((c) => {
+          const pct = Math.round((c.value / total) * 100);
+          return `
+            <div class="cat-stat-row">
+              <div class="cat-stat-top">
+                <span class="cat-stat-name">${c.emoji} ${c.name} <span class="cat-stat-pct">${pct}%</span></span>
+                <span class="cat-stat-val">¥${formatMoney(c.value)}</span>
+              </div>
+              <div class="cat-bar-track">
+                <div class="cat-bar-fill" style="width:${Math.max(3, pct)}%;background:${c.color}"></div>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    // Daily bar chart
+    const dailyTotals = Array(daysInMonth).fill(0);
+    for (const item of monthItems) {
+      const day = Number((item.date || '').split('-')[2]);
+      if (day >= 1 && day <= daysInMonth) {
+        dailyTotals[day - 1] += Number(item.price || 0);
+      }
+    }
+    const maxDay = Math.max(...dailyTotals, 0);
+    const peakIdx = maxDay > 0 ? dailyTotals.indexOf(maxDay) : -1;
+    dom.statsPeakDay.textContent = peakIdx >= 0 ? `最高 ${peakIdx + 1}日 ¥${formatMoneyShort(maxDay)}` : '';
+
+    dom.dailyBarChart.innerHTML = dailyTotals
+      .map((val, idx) => {
+        const hPct = maxDay > 0 ? Math.max(4, Math.round((val / maxDay) * 86)) : 0;
+        const showLbl = idx === 0 || (idx + 1) % 5 === 0 || idx === daysInMonth - 1;
+        const cls = val <= 0 ? 'zero' : idx === peakIdx ? 'peak' : '';
+        return `
+          <div class="daily-col" title="${idx + 1}日 ¥${formatMoney(val)}">
+            <div class="daily-bar ${cls}" style="height:${hPct}%"></div>
+            <span class="daily-lbl">${showLbl ? idx + 1 : ''}</span>
+          </div>`;
+      })
+      .join('');
+
+    // Top 5 expenses
+    const top5 = [...monthItems].sort((a, b) => Number(b.price) - Number(a.price)).slice(0, 5);
+    if (top5.length === 0) {
+      dom.topExpenses.innerHTML = '<div class="empty-desc" style="text-align:center;padding:12px 0">本月还没有记录</div>';
+    } else {
+      dom.topExpenses.innerHTML = top5
+        .map((item, i) => {
+          const cat = ExpenseParser.getCategory(item.category);
+          return `
+            <div class="top-item">
+              <div class="top-rank ${i === 0 ? 'r1' : ''}">${i + 1}</div>
+              <div class="top-info">
+                <div class="top-name">${cat.emoji} ${escapeHtml(item.name)}</div>
+                <div class="top-date">${formatDateHeading(item.date)}</div>
+              </div>
+              <div class="top-val">¥${formatMoney(item.price)}</div>
+            </div>`;
+        })
+        .join('');
+    }
+  }
+
+  // ---------- Add / Update / Delete ----------
+  function addExpense({ name, price, category, date, note }) {
+    const numPrice = Math.round(Number(price) * 100) / 100;
+    if (!Number.isFinite(numPrice) || numPrice <= 0) {
+      showToast('请输入正确的价格');
+      return false;
+    }
+    const cleanName = String(name || '').trim() || '日常支出';
+    const recordDate = date || (state.year === now.getFullYear() && state.month === now.getMonth() + 1 ? getTodayStr() : `${state.year}-${pad2(state.month)}-01`);
+    const item = {
+      id: generateId(),
+      name: cleanName,
+      price: numPrice,
+      category: category || ExpenseParser.detectCategory(cleanName),
+      date: recordDate,
+      note: String(note || '').trim(),
+      createdAt: Date.now()
+    };
+    state.expenses.unshift(item);
+    state.lastAddedId = item.id;
+    saveExpenses();
+
+    // Ensure user sees the newly added item's month
+    const [ry, rm] = recordDate.split('-').map(Number);
+    state.year = ry;
+    state.month = rm;
+    render();
+    showToast(`已记：${item.name} ¥${formatMoneyShort(item.price)}`);
+    return true;
+  }
+
+  function deleteExpense(id) {
+    const idx = state.expenses.findIndex((i) => i.id === id);
+    if (idx === -1) return;
+    const [removed] = state.expenses.splice(idx, 1);
+    saveExpenses();
+    render();
+    showToast(`已删除「${removed.name}」`, '撤销', () => {
+      state.expenses.splice(Math.min(idx, state.expenses.length), 0, removed);
+      saveExpenses();
+      render();
+    });
+  }
+
+  // ---------- Quick Entry Smart Preview ----------
+  function updateParsePreview() {
+    const nameRaw = dom.quickName.value.trim();
+    const priceRaw = dom.quickPrice.value.trim();
+    if (!nameRaw || priceRaw) {
+      dom.parsePreview.classList.add('hidden');
+      return;
+    }
+    const parsed = ExpenseParser.parseExpenseText(nameRaw);
+    if (parsed && parsed.price > 0) {
+      const cat = ExpenseParser.getCategory(parsed.category);
+      dom.parsePreviewText.textContent = `${cat.emoji} ${parsed.name} · ¥${formatMoneyShort(parsed.price)}`;
+      dom.parsePreview.classList.remove('hidden');
+    } else {
+      dom.parsePreview.classList.add('hidden');
+    }
+  }
+
+  // ---------- Edit Sheet ----------
+  function renderEditCategoryGrid() {
+    dom.editCategoryGrid.innerHTML = ExpenseParser.CATEGORIES.map(
+      (c) => `
+        <button type="button" class="cat-pick${state.editingCategory === c.id ? ' active' : ''}" data-pick-cat="${c.id}">
+          <span class="emoji">${c.emoji}</span>
+          <span>${c.name}</span>
+        </button>`
+    ).join('');
+  }
+
+  function openEditSheet(item) {
+    const isExisting = Boolean(item && item.id);
+    dom.editSheetTitle.textContent = isExisting ? '编辑记录' : '确认记一笔';
+    dom.editId.value = isExisting ? item.id : '';
+    dom.editName.value = item.name || '';
+    dom.editPrice.value = item.price ? String(item.price) : '';
+    dom.editDate.value = item.date || getTodayStr();
+    dom.editNote.value = item.note || '';
+    state.editingCategory = item.category || ExpenseParser.detectCategory(item.name || '');
+    dom.deleteItemBtn.classList.toggle('hidden', !isExisting);
+    renderEditCategoryGrid();
+    openSheet(dom.editSheet);
+  }
+
+  // ---------- Voice Sheet ----------
+  function setVoiceListeningUI(active) {
+    dom.voiceRecordBtn.classList.toggle('listening', active);
+    dom.voiceWave.classList.toggle('active', active);
+  }
+
+  function updateVoiceParsed(text) {
+    const parsed = ExpenseParser.parseExpenseText(text);
+    state.voiceParsed = parsed;
+    if (parsed) {
+      const cat = ExpenseParser.getCategory(parsed.category);
+      dom.parsedCatIcon.textContent = cat.emoji;
+      dom.parsedName.textContent = parsed.name;
+      dom.parsedCatName.textContent = cat.name;
+      dom.parsedPrice.textContent = `¥${formatMoney(parsed.price)}`;
+      dom.voiceParsedCard.classList.remove('hidden');
+    } else {
+      dom.voiceParsedCard.classList.add('hidden');
+    }
+  }
+
+  function openVoiceSheet() {
+    dom.voiceStatusText.textContent = window.VoiceAdapter.isSupported()
+      ? '点击麦克风说话，或使用下方模拟识别'
+      : '当前环境未启用麦克风，可用下方模拟体验';
+    dom.voiceAdapterBadge.textContent = `识别引擎：${window.VoiceAdapter.getProviderName()}（已预留第三方 API 接口）`;
+    updateVoiceParsed(dom.voiceTranscript.value);
+    openSheet(dom.voiceSheet);
+  }
+
+  // ---------- Month Picker ----------
+  function renderMonthPicker() {
+    dom.pickerYearLabel.textContent = `${state.pickerYear}年`;
+    dom.monthGrid.innerHTML = Array.from({ length: 12 }, (_, i) => {
+      const m = i + 1;
+      const active = state.pickerYear === state.year && m === state.month;
+      return `<button type="button" class="month-cell${active ? ' active' : ''}" data-month="${m}">${m}月</button>`;
+    }).join('');
+  }
+
+  // ---------- Export / Import ----------
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportCsv() {
+    const header = '\uFEFF日期,花销名称,价格,分类,备注\n';
+    const rows = state.expenses
+      .slice()
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((i) => {
+        const cat = ExpenseParser.getCategory(i.category).name;
+        const safe = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
+        return [i.date, safe(i.name), Number(i.price).toFixed(2), safe(cat), safe(i.note)].join(',');
+      })
+      .join('\n');
+    downloadFile(`随手记_${getTodayStr()}.csv`, header + rows, 'text/csv;charset=utf-8');
+    showToast('已导出 CSV 表格');
+  }
+
+  function exportJson() {
+    const payload = {
+      app: 'suishouji',
+      exportedAt: new Date().toISOString(),
+      settings: state.settings,
+      expenses: state.expenses
+    };
+    downloadFile(`随手记备份_${getTodayStr()}.json`, JSON.stringify(payload, null, 2), 'application/json');
+    showToast('已导出 JSON 备份');
+  }
+
+  // ---------- Event Binding ----------
+  function bindEvents() {
+    // Segmented Tabs
+    dom.tabList.addEventListener('click', () => {
+      state.view = 'list';
+      dom.tabList.classList.add('active');
+      dom.tabStats.classList.remove('active');
+      render();
+    });
+
+    dom.tabStats.addEventListener('click', () => {
+      state.view = 'stats';
+      dom.tabStats.classList.add('active');
+      dom.tabList.classList.remove('active');
+      render();
+    });
+
+    // Month Picker
+    dom.monthPickerBtn.addEventListener('click', () => {
+      state.pickerYear = state.year;
+      renderMonthPicker();
+      openSheet(dom.monthSheet);
+    });
+    dom.prevYearBtn.addEventListener('click', () => {
+      state.pickerYear -= 1;
+      renderMonthPicker();
+    });
+    dom.nextYearBtn.addEventListener('click', () => {
+      state.pickerYear += 1;
+      renderMonthPicker();
+    });
+    dom.monthGrid.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-month]');
+      if (!btn) return;
+      state.year = state.pickerYear;
+      state.month = Number(btn.dataset.month);
+      closeAllSheets();
+      render();
+    });
+
+    // Search
+    dom.searchInput.addEventListener('input', () => {
+      state.search = dom.searchInput.value;
+      dom.clearSearchBtn.classList.toggle('hidden', !state.search);
+      renderList(getMonthExpenses());
+    });
+    dom.clearSearchBtn.addEventListener('click', () => {
+      state.search = '';
+      dom.searchInput.value = '';
+      dom.clearSearchBtn.classList.add('hidden');
+      renderList(getMonthExpenses());
+    });
+
+    // Category filter chips
+    dom.categoryFilterChips.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cat]');
+      if (!btn) return;
+      state.categoryFilter = btn.dataset.cat;
+      render();
+    });
+
+    // Expense list click (edit / swipe delete)
+    dom.expenseList.addEventListener('click', (e) => {
+      const delBtn = e.target.closest('[data-del-id]');
+      if (delBtn) {
+        deleteExpense(delBtn.dataset.delId);
+        return;
+      }
+      const row = e.target.closest('[data-edit-id]');
+      if (row) {
+        if (row.dataset.skipClick) return;
+        const item = state.expenses.find((i) => i.id === row.dataset.editId);
+        if (item) openEditSheet(item);
+      }
+    });
+
+    // Quick shortcut chips
+    dom.quickChips.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-tag]');
+      if (!btn) return;
+      dom.quickName.value = btn.dataset.tag;
+      updateParsePreview();
+      dom.quickPrice.focus();
+    });
+
+    // Quick entry inputs
+    dom.quickName.addEventListener('input', updateParsePreview);
+    dom.quickPrice.addEventListener('input', () => {
+      // Allow only digits & one dot
+      dom.quickPrice.value = dom.quickPrice.value
+        .replace(/[^\d.]/g, '')
+        .replace(/(\..*)\./g, '$1');
+      updateParsePreview();
+    });
+
+    dom.quickForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const rawName = dom.quickName.value.trim();
+      const rawPrice = dom.quickPrice.value.trim();
+
+      let name = rawName;
+      let price = rawPrice ? parseFloat(rawPrice) : null;
+      let category = null;
+
+      if (rawName && !rawPrice) {
+        const parsed = ExpenseParser.parseExpenseText(rawName);
+        if (parsed) {
+          name = parsed.name;
+          price = parsed.price;
+          category = parsed.category;
+        }
+      }
+
+      if (!price || price <= 0) {
+        showToast('请输入价格，或在左侧输入「午饭 28」');
+        (rawName ? dom.quickPrice : dom.quickName).focus();
+        return;
+      }
+
+      if (addExpense({ name: name || '日常支出', price, category })) {
+        dom.quickName.value = '';
+        dom.quickPrice.value = '';
+        dom.parsePreview.classList.add('hidden');
+        dom.quickName.blur();
+        dom.quickPrice.blur();
+      }
+    });
+
+    // Voice Trigger & Sheet
+    dom.voiceTriggerBtn.addEventListener('click', openVoiceSheet);
+
+    dom.voiceRecordBtn.addEventListener('click', () => {
+      if (window.VoiceAdapter.isListening()) {
+        window.VoiceAdapter.stop();
+        setVoiceListeningUI(false);
+        dom.voiceStatusText.textContent = '已停止录音';
+        return;
+      }
+
+      setVoiceListeningUI(true);
+      dom.voiceStatusText.textContent = '正在聆听，请说出花销和价格…';
+
+      window.VoiceAdapter.start({
+        onPartial(text) {
+          dom.voiceTranscript.value = text;
+          updateVoiceParsed(text);
+        },
+        onResult(text) {
+          dom.voiceTranscript.value = text;
+          updateVoiceParsed(text);
+          dom.voiceStatusText.textContent = '识别完成，请确认';
+        },
+        onError(msg) {
+          dom.voiceStatusText.textContent = msg;
+        },
+        onEnd() {
+          setVoiceListeningUI(false);
+        }
+      });
+    });
+
+    dom.voiceTranscript.addEventListener('input', () => {
+      updateVoiceParsed(dom.voiceTranscript.value);
+    });
+
+    dom.voiceSheet.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-phrase]');
+      if (!chip) return;
+      dom.voiceTranscript.value = chip.dataset.phrase;
+      updateVoiceParsed(chip.dataset.phrase);
+      dom.voiceStatusText.textContent = '已解析示例语音文本';
+    });
+
+    dom.voiceConfirmBtn.addEventListener('click', () => {
+      if (!state.voiceParsed) return;
+      const ok = addExpense({
+        name: state.voiceParsed.name,
+        price: state.voiceParsed.price,
+        category: state.voiceParsed.category,
+        date: getTodayStr()
+      });
+      if (ok) {
+        dom.voiceTranscript.value = '';
+        state.voiceParsed = null;
+        closeAllSheets();
+      }
+    });
+
+    dom.voiceEditBtn.addEventListener('click', () => {
+      if (!state.voiceParsed) return;
+      const data = { ...state.voiceParsed, date: getTodayStr() };
+      dom.voiceTranscript.value = '';
+      state.voiceParsed = null;
+      openEditSheet(data);
+    });
+
+    // Edit Sheet
+    dom.editCategoryGrid.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pick-cat]');
+      if (!btn) return;
+      state.editingCategory = btn.dataset.pickCat;
+      renderEditCategoryGrid();
+    });
+
+    dom.editPrice.addEventListener('input', () => {
+      dom.editPrice.value = dom.editPrice.value
+        .replace(/[^\d.]/g, '')
+        .replace(/(\..*)\./g, '$1');
+    });
+
+    dom.editForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const id = dom.editId.value;
+      const name = dom.editName.value.trim();
+      const price = Math.round(parseFloat(dom.editPrice.value) * 100) / 100;
+      const date = dom.editDate.value || getTodayStr();
+      const note = dom.editNote.value.trim();
+      const category = state.editingCategory;
+
+      if (!name || !Number.isFinite(price) || price <= 0) {
+        showToast('请填写正确的花销和价格');
+        return;
+      }
+
+      if (id) {
+        const idx = state.expenses.findIndex((i) => i.id === id);
+        if (idx !== -1) {
+          state.expenses[idx] = { ...state.expenses[idx], name, price, category, date, note };
+          saveExpenses();
+          render();
+          closeAllSheets();
+          showToast('已保存修改');
+        }
+      } else {
+        if (addExpense({ name, price, category, date, note })) {
+          closeAllSheets();
+        }
+      }
+    });
+
+    dom.deleteItemBtn.addEventListener('click', () => {
+      const id = dom.editId.value;
+      closeAllSheets();
+      if (id) deleteExpense(id);
+    });
+
+    // Settings Sheet
+    dom.settingsBtn.addEventListener('click', () => {
+      dom.budgetInput.value = state.settings.budget > 0 ? String(state.settings.budget) : '';
+      renderThemeSwatches();
+      openSheet(dom.settingsSheet);
+    });
+
+    dom.themeSwatchGrid.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-theme]');
+      if (!btn) return;
+      state.settings.theme = applyTheme(btn.dataset.theme);
+      saveSettings();
+      renderThemeSwatches();
+    });
+
+    dom.budgetInput.addEventListener('change', () => {
+      const val = Math.max(0, Number(dom.budgetInput.value) || 0);
+      state.settings.budget = val;
+      saveSettings();
+      renderSummary(getMonthExpenses());
+    });
+
+    dom.exportCsvBtn.addEventListener('click', exportCsv);
+    dom.exportJsonBtn.addEventListener('click', exportJson);
+
+    dom.importJsonInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(String(reader.result));
+          const list = Array.isArray(data) ? data : data.expenses;
+          if (!Array.isArray(list)) throw new Error('invalid');
+          state.expenses = list.filter((i) => i && i.name && Number(i.price) > 0 && i.date);
+          if (data.settings && typeof data.settings === 'object') {
+            state.settings = { ...state.settings, ...data.settings };
+          }
+          localStorage.setItem(INIT_KEY, '1');
+          saveExpenses();
+          saveSettings();
+          render();
+          closeAllSheets();
+          showToast(`已导入 ${state.expenses.length} 条记录`);
+        } catch (_) {
+          showToast('备份文件格式不正确');
+        }
+      };
+      reader.readAsText(file);
+      dom.importJsonInput.value = '';
+    });
+
+    dom.clearAllBtn.addEventListener('click', () => {
+      if (!confirm('确定要清空全部记账记录吗？此操作无法撤销，建议先导出备份。')) return;
+      state.expenses = [];
+      localStorage.setItem(INIT_KEY, '1');
+      saveExpenses();
+      render();
+      closeAllSheets();
+      showToast('已清空全部数据');
+    });
+
+    // Close sheets
+    dom.sheetBackdrop.addEventListener('click', () => closeAllSheets());
+    document.querySelectorAll('[data-close-sheet]').forEach((btn) => {
+      btn.addEventListener('click', () => closeAllSheets());
+    });
+  }
+
+  function renderThemeSwatches() {
+    const activeId = state.settings.theme || 'blue';
+    dom.themeSwatchGrid.innerHTML = THEMES.map(
+      (t) => `
+        <button type="button" class="theme-swatch${t.id === activeId ? ' active' : ''}" data-theme="${t.id}">
+          <span class="swatch-dot" style="background:${t.grad}"></span>
+          <span>${t.name}</span>
+        </button>`
+    ).join('');
+  }
+
+  // ---------- Register Service Worker ----------
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // ---------- Init ----------
+  state.settings.theme = applyTheme(state.settings.theme);
+  bindEvents();
+  render();
+})();
