@@ -247,12 +247,8 @@ function extractJsonArray(text) {
   return [];
 }
 
-async function recognizeOrdersFromImages(images) {
-  if (!ZHIPU_API_KEY) {
-    throw new Error('服务器尚未配置 ZHIPU_API_KEY，请在 .env 文件中填入智谱 API Key');
-  }
-  const today = getTodayStr();
-  const prompt = `你是一个专业的记账订单识别助手。请仔细查看用户上传的购物软件订单记录截图（淘宝/京东/拼多多/美团/饿了么/微信支付/支付宝账单等），提取所有【实际已付款】的消费订单。
+async function recognizeSingleImage(dataUrl, today) {
+  const prompt = `你是一个专业的记账订单识别助手。请仔细查看这张购物软件订单记录截图（淘宝/京东/拼多多/美团/饿了么/微信支付/支付宝账单等），提取图中【所有实际已付款】的消费订单。
 
 严格规则：
 1. 忽略“已取消”、“交易关闭”、“已退款”、“退款成功”、“待付款”的订单。
@@ -264,20 +260,6 @@ async function recognizeOrdersFromImages(images) {
 6. 只返回合法 JSON 数组，不要输出任何解释或多余文字。格式示例：
 [{"name":"蓝牙耳机","price":129.9,"date":"${today}","category":"digital"}]`;
 
-  const content = [{ type: 'text', text: prompt }];
-  for (const img of images) {
-    const url = typeof img === 'string' ? img : img && img.dataUrl;
-    if (!url || !url.startsWith('data:image/')) continue;
-    content.push({
-      type: 'image_url',
-      image_url: { url }
-    });
-  }
-
-  if (content.length === 1) {
-    throw new Error('没有接收到有效的图片');
-  }
-
   const resp = await fetch(ZHIPU_BASE_URL, {
     method: 'POST',
     headers: {
@@ -287,7 +269,15 @@ async function recognizeOrdersFromImages(images) {
     body: JSON.stringify({
       model: ZHIPU_MODEL,
       temperature: 0.1,
-      messages: [{ role: 'user', content }]
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: dataUrl } }
+          ]
+        }
+      ]
     })
   });
 
@@ -317,6 +307,50 @@ async function recognizeOrdersFromImages(images) {
       return { name, price, date: dateStr, category };
     })
     .filter(Boolean);
+}
+
+async function recognizeOrdersFromImages(images) {
+  if (!ZHIPU_API_KEY) {
+    throw new Error('云端识别服务尚未配置完成，请联系管理员');
+  }
+  const urls = images
+    .map((img) => (typeof img === 'string' ? img : img && img.dataUrl))
+    .filter((u) => u && u.startsWith('data:image/'));
+
+  if (urls.length === 0) {
+    throw new Error('没有接收到有效的图片');
+  }
+
+  const today = getTodayStr();
+  const allItems = [];
+  const seen = new Set();
+  const errors = [];
+
+  for (let i = 0; i < urls.length; i++) {
+    try {
+      // 逐张调用，确保免费档 glm-4v-flash 每张图都能完整识别不漏单
+      const items = await recognizeSingleImage(urls[i], today);
+      for (const it of items) {
+        const key = `${it.date}|${it.price.toFixed(2)}|${it.name.toLowerCase().replace(/\s+/g, '')}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        allItems.push(it);
+      }
+    } catch (err) {
+      errors.push(`第 ${i + 1} 张失败：${err.message}`);
+    }
+  }
+
+  if (allItems.length === 0 && errors.length === urls.length) {
+    throw new Error(errors[0] || '识别失败');
+  }
+
+  return {
+    items: allItems,
+    totalImages: urls.length,
+    failedCount: errors.length,
+    errors
+  };
 }
 
 // ---------- Static File Server ----------
@@ -395,14 +429,14 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/ocr-orders' && req.method === 'POST') {
       if (!requireAuth(req, res)) return;
-      const body = await readJsonBody(req, 15 * 1024 * 1024);
-      const images = Array.isArray(body.images) ? body.images.slice(0, 6) : [];
+      const body = await readJsonBody(req, 20 * 1024 * 1024);
+      const images = Array.isArray(body.images) ? body.images.slice(0, 12) : [];
       if (images.length === 0) {
         sendJson(res, 400, { error: '请先选择至少一张订单截图' });
         return;
       }
-      const items = await recognizeOrdersFromImages(images);
-      sendJson(res, 200, { ok: true, items });
+      const result = await recognizeOrdersFromImages(images);
+      sendJson(res, 200, { ok: true, ...result });
       return;
     }
 

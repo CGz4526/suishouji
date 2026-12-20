@@ -868,6 +868,13 @@ textarea {
   border-color: var(--accent);
 }
 
+.q-chip.active {
+  background: var(--accent);
+  color: #FFFFFF;
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
 .quick-form {
   display: flex;
   align-items: center;

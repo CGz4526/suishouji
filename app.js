@@ -6,8 +6,6 @@
   const INIT_KEY = 'suishouji_initialized_v1';
   const TOKEN_KEY = 'suishouji_cloud_token_v1';
 
-  const DEFAULT_QUICK_TAGS = ['午饭', '晚饭', '咖啡', '奶茶', '打车', '买菜', '运动', '电影'];
-
   const THEMES = [
     {
       id: 'blue',
@@ -209,6 +207,7 @@
     pickerYear: now.getFullYear(),
     search: '',
     categoryFilter: 'all',
+    selectedQuickCategory: null,
     editingCategory: 'food',
     voiceParsed: null,
     lastAddedId: null,
@@ -291,7 +290,6 @@
     voiceRecordBtn: $('voiceRecordBtn'),
     voiceWave: $('voiceWave'),
     voiceStatusText: $('voiceStatusText'),
-    voiceAdapterBadge: $('voiceAdapterBadge'),
     voiceTranscript: $('voiceTranscript'),
     voiceParsedCard: $('voiceParsedCard'),
     parsedCatIcon: $('parsedCatIcon'),
@@ -457,23 +455,10 @@
   }
 
   function renderQuickChips() {
-    const freq = new Map();
-    for (const item of state.expenses) {
-      const clean = (item.name || '').split(/[·\s]/)[0].trim();
-      if (!clean || clean.length > 6) continue;
-      freq.set(clean, (freq.get(clean) || 0) + 1);
-    }
-    const sortedUser = [...freq.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .map(([name]) => name);
-
-    const tags = [...new Set([...sortedUser.slice(0, 6), ...DEFAULT_QUICK_TAGS])].slice(0, 10);
-    dom.quickChips.innerHTML = tags
-      .map((t) => {
-        const cat = ExpenseParser.getCategory(ExpenseParser.detectCategory(t));
-        return `<button type="button" class="q-chip" data-tag="${escapeHtml(t)}"><span>${cat.emoji}</span><span>${escapeHtml(t)}</span></button>`;
-      })
-      .join('');
+    dom.quickChips.innerHTML = ExpenseParser.CATEGORIES.map((c) => {
+      const active = state.selectedQuickCategory === c.id ? ' active' : '';
+      return `<button type="button" class="q-chip${active}" data-quick-cat="${c.id}"><span>${c.emoji}</span><span>${c.name}</span></button>`;
+    }).join('');
   }
 
   function renderList(monthItems) {
@@ -752,13 +737,25 @@
     const nameRaw = dom.quickName.value.trim();
     const priceRaw = dom.quickPrice.value.trim();
     if (!nameRaw || priceRaw) {
-      dom.parsePreview.classList.add('hidden');
+      if (state.selectedQuickCategory) {
+        const cat = ExpenseParser.getCategory(state.selectedQuickCategory);
+        dom.parsePreviewText.textContent = `已选分类：${cat.emoji} ${cat.name}`;
+        dom.parsePreview.classList.remove('hidden');
+      } else {
+        dom.parsePreview.classList.add('hidden');
+      }
       return;
     }
     const parsed = ExpenseParser.parseExpenseText(nameRaw);
     if (parsed && parsed.price > 0) {
-      const cat = ExpenseParser.getCategory(parsed.category);
-      dom.parsePreviewText.textContent = `${cat.emoji} ${parsed.name} · ¥${formatMoneyShort(parsed.price)}`;
+      const effectiveCatId = state.selectedQuickCategory || parsed.category;
+      const cat = ExpenseParser.getCategory(effectiveCatId);
+      const modeLabel = state.selectedQuickCategory ? '手动分类' : '自动识别';
+      dom.parsePreviewText.textContent = `${cat.emoji} ${parsed.name} · ¥${formatMoneyShort(parsed.price)}（${modeLabel}）`;
+      dom.parsePreview.classList.remove('hidden');
+    } else if (state.selectedQuickCategory) {
+      const cat = ExpenseParser.getCategory(state.selectedQuickCategory);
+      dom.parsePreviewText.textContent = `已选分类：${cat.emoji} ${cat.name}`;
       dom.parsePreview.classList.remove('hidden');
     } else {
       dom.parsePreview.classList.add('hidden');
@@ -813,9 +810,8 @@
 
   function openVoiceSheet() {
     dom.voiceStatusText.textContent = window.VoiceAdapter.isSupported()
-      ? '点击麦克风说话，或使用下方模拟识别'
-      : '当前环境未启用麦克风，可用下方模拟体验';
-    dom.voiceAdapterBadge.textContent = `识别引擎：${window.VoiceAdapter.getProviderName()}（已预留第三方 API 接口）`;
+      ? '点击麦克风说出花销和金额'
+      : '当前浏览器暂不支持麦克风输入，可直接编辑下方文本';
     updateVoiceParsed(dom.voiceTranscript.value);
     openSheet(dom.voiceSheet);
   }
@@ -945,13 +941,14 @@
       }
     });
 
-    // Quick shortcut chips
+    // Quick category chips (manual selection takes priority over auto-detect)
     dom.quickChips.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-tag]');
+      const btn = e.target.closest('[data-quick-cat]');
       if (!btn) return;
-      dom.quickName.value = btn.dataset.tag;
+      const catId = btn.dataset.quickCat;
+      state.selectedQuickCategory = state.selectedQuickCategory === catId ? null : catId;
+      renderQuickChips();
       updateParsePreview();
-      dom.quickPrice.focus();
     });
 
     // Quick entry inputs
@@ -971,14 +968,17 @@
 
       let name = rawName;
       let price = rawPrice ? parseFloat(rawPrice) : null;
-      let category = null;
+      let category = state.selectedQuickCategory || null;
 
       if (rawName && !rawPrice) {
         const parsed = ExpenseParser.parseExpenseText(rawName);
         if (parsed) {
           name = parsed.name;
           price = parsed.price;
-          category = parsed.category;
+          // 优先使用用户手选分类；未手选时才使用自动拆分识别出的分类
+          if (!category) {
+            category = parsed.category;
+          }
         }
       }
 
@@ -991,6 +991,8 @@
       if (addExpense({ name: name || '日常支出', price, category })) {
         dom.quickName.value = '';
         dom.quickPrice.value = '';
+        state.selectedQuickCategory = null;
+        renderQuickChips();
         dom.parsePreview.classList.add('hidden');
         dom.quickName.blur();
         dom.quickPrice.blur();
@@ -1170,21 +1172,22 @@
         return;
       }
       dom.ocrStatusText.textContent = state.cloud.ocrConfigured
-        ? `已连接 ${state.cloud.model || '智谱视觉模型'}，选择淘宝/京东/拼多多/美团/微信账单截图即可自动识别多笔订单。`
-        : '当前为纯前端预览模式（部署到云服务器并配置智谱 API Key 后即可真实识图），你也可以点「示例预览」体验批量确认界面。';
+        ? '支持一次多选最多 12 张订单截图，逐张识别后自动合并去重。'
+        : '云端识别暂未就绪，你也可以点「示例预览」体验批量确认界面。';
+      dom.ocrChooseBtn.textContent = state.ocrItems.length > 0 ? '继续添加截图' : '选择截图（可多选）';
       openSheet(dom.ocrSheet);
     });
 
     dom.ocrChooseBtn.addEventListener('click', () => {
       if (!state.cloud.ocrConfigured) {
-        showToast('请先在服务器 .env 中配置 ZHIPU_API_KEY');
+        showToast('云端识别服务尚未配置');
         return;
       }
       dom.ocrFileInput.click();
     });
 
     dom.ocrFileInput.addEventListener('change', async (e) => {
-      const files = Array.from(e.target.files || []).slice(0, 6);
+      const files = Array.from(e.target.files || []).slice(0, 12);
       dom.ocrFileInput.value = '';
       if (files.length === 0) return;
       await handleOcrUpload(files);
@@ -1347,7 +1350,7 @@
   function updateCloudStatusUI() {
     if (!dom.cloudStatusDesc) return;
     if (!state.cloud.available) {
-      dom.cloudStatusDesc.textContent = '当前为纯本地模式（GitHub Pages）。部署到你的云服务器 gtworkout.top 后，将自动开启密码保护、数据同步与智谱截图识别。';
+      dom.cloudStatusDesc.textContent = '当前为本地模式，数据保存在本设备浏览器中。';
       dom.syncNowBtn.classList.add('hidden');
       dom.logoutCloudBtn.classList.add('hidden');
       return;
@@ -1355,8 +1358,8 @@
     const timeStr = state.cloud.lastSyncAt
       ? new Date(state.cloud.lastSyncAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
       : '尚未同步';
-    const ocrText = state.cloud.ocrConfigured ? `截图识别：已启用 (${state.cloud.model})` : '截图识别：未配置 ZHIPU_API_KEY';
-    dom.cloudStatusDesc.textContent = `云端同步：已连接（上次 ${timeStr}） · ${ocrText}`;
+    const ocrText = state.cloud.ocrConfigured ? '截图识别已开启' : '截图识别未启用';
+    dom.cloudStatusDesc.textContent = `已连接云端（上次同步 ${timeStr}） · ${ocrText}`;
     dom.syncNowBtn.classList.remove('hidden');
     dom.logoutCloudBtn.classList.toggle('hidden', !state.cloud.authRequired);
   }
@@ -1479,34 +1482,61 @@
   }
 
   async function handleOcrUpload(files) {
-    dom.ocrStatusText.textContent = `正在压缩并识别 ${files.length} 张截图，请稍候（约 2～6 秒）…`;
-    dom.ocrResultWrap.classList.add('hidden');
-    try {
-      const images = [];
-      for (const f of files) {
-        const dataUrl = await compressImageToDataUrl(f);
-        images.push({ dataUrl });
+    const total = files.length;
+    const seen = new Set(
+      state.ocrItems.map((it) => `${it.date}|${Number(it.price).toFixed(2)}|${String(it.name || '').toLowerCase().replace(/\s+/g, '')}`)
+    );
+    let addedCount = 0;
+    const failMessages = [];
+
+    dom.ocrChooseBtn.disabled = true;
+
+    for (let i = 0; i < total; i++) {
+      dom.ocrStatusText.textContent = `正在识别第 ${i + 1} / ${total} 张截图…（已识别 ${state.ocrItems.length} 笔）`;
+      try {
+        const dataUrl = await compressImageToDataUrl(files[i]);
+        const res = await fetch('./api/ocr-orders', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ images: [{ dataUrl }] })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || '识别失败');
+        }
+        const items = Array.isArray(data.items) ? data.items : [];
+        for (const it of items) {
+          const price = Math.round(Number(it.price) * 100) / 100;
+          if (!Number.isFinite(price) || price <= 0) continue;
+          const key = `${it.date}|${price.toFixed(2)}|${String(it.name || '').toLowerCase().replace(/\s+/g, '')}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          state.ocrItems.push({ ...it, price, checked: true });
+          addedCount += 1;
+        }
+        renderOcrResults();
+      } catch (err) {
+        failMessages.push(`第 ${i + 1} 张失败`);
       }
-      const res = await fetch('./api/ocr-orders', {
-        method: 'POST',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ images })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || '识别失败');
+      // 轻微间隔避免触发免费模型并发/频率限制
+      if (i < total - 1) {
+        await new Promise((r) => setTimeout(r, 350));
       }
-      const items = Array.isArray(data.items) ? data.items : [];
-      if (items.length === 0) {
-        dom.ocrStatusText.textContent = '未识别到有效已付款订单，请换一张更清晰的订单截图重试。';
-        return;
-      }
-      state.ocrItems = items.map((it) => ({ ...it, checked: true }));
-      dom.ocrStatusText.textContent = `共识别到 ${items.length} 笔订单，确认无误后点「一键记入」：`;
-      renderOcrResults();
-    } catch (err) {
-      dom.ocrStatusText.textContent = `识别失败：${err.message}`;
     }
+
+    dom.ocrChooseBtn.disabled = false;
+    dom.ocrChooseBtn.textContent = state.ocrItems.length > 0 ? '继续添加截图' : '选择截图（可多选）';
+
+    if (state.ocrItems.length === 0) {
+      dom.ocrStatusText.textContent = failMessages.length > 0
+        ? `识别失败（${failMessages.join('、')}），请重试。`
+        : '未识别到有效已付款订单，请换更清晰的截图重试。';
+      return;
+    }
+
+    const failTip = failMessages.length > 0 ? `（${failMessages.length} 张未成功）` : '';
+    const addTip = addedCount > 0 ? `本次新增 ${addedCount} 笔，` : '';
+    dom.ocrStatusText.textContent = `${addTip}当前共 ${state.ocrItems.length} 笔订单${failTip}，确认无误后点「一键记入」：`;
   }
 
   function updateOcrSummary() {

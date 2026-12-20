@@ -234,12 +234,11 @@
         <div id="voiceWave" class="voice-wave" aria-hidden="true">
           <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
         </div>
-        <div id="voiceStatusText" class="voice-status">点击麦克风说话，或使用下方模拟识别</div>
-        <div id="voiceAdapterBadge" class="adapter-badge">已预留语音识别接口 · 支持后续接入 Whisper / 讯飞 / 豆包</div>
+        <div id="voiceStatusText" class="voice-status">点击麦克风说出花销和金额</div>
       </div>
 
       <div class="voice-input-card">
-        <label for="voiceTranscript" class="field-label">识别文本（也可直接粘贴或点击示例）</label>
+        <label for="voiceTranscript" class="field-label">识别内容（可直接修改）</label>
         <textarea id="voiceTranscript" rows="2" placeholder="例如：中午吃牛肉面花了28块5"></textarea>
         <div class="sample-phrases">
           <button type="button" class="phrase-chip" data-phrase="中午吃牛肉面花了28块5">牛肉面 28.5</button>
@@ -383,15 +382,6 @@
 
       <div class="settings-group">
         <div class="ios-guide">
-          <div class="settings-title">语音识别扩展接口</div>
-          <div class="settings-desc">
-            当前版本已在 <code>voice.js</code> 中预留 <code>VoiceAdapter.registerProvider(...)</code> 接口。后续接入 Whisper / 阿里云 / 讯飞 / 火山引擎语音 API 时，只需注册 provider 即可无缝替换。
-          </div>
-        </div>
-      </div>
-
-      <div class="settings-group">
-        <div class="ios-guide">
           <div class="settings-title">云端同步与截图识别</div>
           <div id="cloudStatusDesc" class="settings-desc">检测中…</div>
           <div class="settings-cloud-actions">
@@ -420,9 +410,9 @@
     </div>
     <div class="sheet-body">
       <div id="ocrStatusBox" class="ocr-status-box">
-        <div id="ocrStatusText" class="ocr-status-text">选择淘宝、京东、拼多多、美团或微信账单截图，自动提取多笔实付订单</div>
+        <div id="ocrStatusText" class="ocr-status-text">支持一次多选最多 12 张订单截图，自动识别多笔实付花销并去重</div>
         <div class="ocr-pick-row">
-          <button id="ocrChooseBtn" class="btn-primary" type="button">从相册选择截图</button>
+          <button id="ocrChooseBtn" class="btn-primary" type="button">选择截图（可多选）</button>
           <button id="ocrDemoBtn" class="btn-secondary" type="button">示例预览</button>
         </div>
       </div>
@@ -449,7 +439,7 @@
     </div>
     <form id="lockForm" class="sheet-body">
       <div class="ios-guide" style="padding: 4px 0 12px;">
-        <div class="settings-desc">此账本已开启云端同步与密码保护，请输入服务器 <code>APP_PASSWORD</code> 解锁。</div>
+        <div class="settings-desc">请输入访问密码以解锁并同步你的账本。</div>
       </div>
       <div class="form-group">
         <input id="lockPasswordInput" type="password" placeholder="请输入访问密码" autocomplete="current-password" required />
