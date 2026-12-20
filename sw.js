@@ -1,4 +1,4 @@
-const CACHE_NAME = 'suishouji-v4';
+const CACHE_NAME = 'suishouji-v5';
 const ASSETS = [
   './',
   './index.html',

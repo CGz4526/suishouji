@@ -171,6 +171,15 @@
           </svg>
         </button>
 
+        <button id="ocrTriggerBtn" class="ocr-btn" type="button" aria-label="导入订单截图">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <circle cx="9" cy="10" r="1.5" fill="currentColor"/>
+            <path d="M4.5 17l4.5-4.5 3.5 3.5 2.5-2.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <input id="ocrFileInput" type="file" accept="image/*" multiple hidden />
+
         <div class="quick-inputs">
           <input
             id="quickName"
@@ -382,13 +391,72 @@
       </div>
 
       <div class="settings-group">
+        <div class="ios-guide">
+          <div class="settings-title">云端同步与截图识别</div>
+          <div id="cloudStatusDesc" class="settings-desc">检测中…</div>
+          <div class="settings-cloud-actions">
+            <button id="syncNowBtn" class="btn-mini hidden" type="button">立即同步</button>
+            <button id="logoutCloudBtn" class="btn-mini danger hidden" type="button">锁定 / 退出</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-group">
         <button id="clearAllBtn" class="settings-action danger-text" type="button">
           <span>清空全部数据</span>
         </button>
       </div>
 
-      <div class="settings-footer">数据仅保存在本机浏览器中 · 无需登录 · 隐私安全</div>
+      <div class="settings-footer">数据支持本地离线缓存与云服务器同步 · 隐私安全</div>
     </div>
+  </div>
+
+  <!-- OCR ORDER SCREENSHOT IMPORT SHEET -->
+  <div id="ocrSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="ocrSheetTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2 id="ocrSheetTitle">订单截图识别</h2>
+      <button class="sheet-close" data-close-sheet="ocrSheet" type="button">关闭</button>
+    </div>
+    <div class="sheet-body">
+      <div id="ocrStatusBox" class="ocr-status-box">
+        <div id="ocrStatusText" class="ocr-status-text">选择淘宝、京东、拼多多、美团或微信账单截图，自动提取多笔实付订单</div>
+        <div class="ocr-pick-row">
+          <button id="ocrChooseBtn" class="btn-primary" type="button">从相册选择截图</button>
+          <button id="ocrDemoBtn" class="btn-secondary" type="button">示例预览</button>
+        </div>
+      </div>
+
+      <div id="ocrResultWrap" class="ocr-result-wrap hidden">
+        <div class="ocr-toolbar">
+          <label class="ocr-check-all">
+            <input id="ocrCheckAll" type="checkbox" checked />
+            <span>全选（已选 <strong id="ocrSelectedCount">0</strong> 笔）</span>
+          </label>
+          <span id="ocrSelectedSum" class="ocr-sum">¥0.00</span>
+        </div>
+        <div id="ocrItemsList" class="ocr-items-list"></div>
+        <button id="ocrConfirmBtn" class="btn-primary btn-full" type="button">一键记入所选订单</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CLOUD PASSWORD LOCK SHEET -->
+  <div id="lockSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="lockSheetTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2 id="lockSheetTitle">输入访问密码</h2>
+    </div>
+    <form id="lockForm" class="sheet-body">
+      <div class="ios-guide" style="padding: 4px 0 12px;">
+        <div class="settings-desc">此账本已开启云端同步与密码保护，请输入服务器 <code>APP_PASSWORD</code> 解锁。</div>
+      </div>
+      <div class="form-group">
+        <input id="lockPasswordInput" type="password" placeholder="请输入访问密码" autocomplete="current-password" required />
+      </div>
+      <div id="lockError" class="lock-error hidden"></div>
+      <button class="btn-primary btn-full" type="submit">解锁并同步</button>
+    </form>
   </div>
 
   <script src="./parser.js"></script>

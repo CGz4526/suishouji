@@ -1,0 +1,419 @@
+/**
+ * 随手记 - 极简零依赖 Node.js 后端
+ * 功能：
+ *  1. 托管前端静态文件（HTML / CSS / JS / PWA 图标）
+ *  2. 访问密码保护（HMAC 签名 Token，重启服务不掉登录）
+ *  3. 云端数据同步（原子写入 data/store.json + 每日自动备份）
+ *  4. 订单截图智能识别代理（调用智谱 GLM-4V 视觉模型，隐藏 API Key）
+ */
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const ROOT = __dirname;
+loadEnvFile(path.join(ROOT, '.env'));
+
+const PORT = Number(process.env.PORT || 3001);
+const HOST = process.env.HOST || '127.0.0.1';
+const APP_PASSWORD = (process.env.APP_PASSWORD || '').trim();
+const TOKEN_SECRET =
+  (process.env.TOKEN_SECRET || '').trim() ||
+  crypto.createHash('sha256').update(`suishouji:${APP_PASSWORD || 'local'}`).digest('hex');
+
+const ZHIPU_API_KEY = (process.env.ZHIPU_API_KEY || '').trim();
+const ZHIPU_MODEL = (process.env.ZHIPU_MODEL || 'glm-4v-flash').trim();
+const ZHIPU_BASE_URL = (
+  process.env.ZHIPU_BASE_URL || 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+).trim();
+
+const DATA_DIR = path.join(ROOT, 'data');
+const BACKUP_DIR = path.join(ROOT, 'backups');
+const STORE_FILE = path.join(DATA_DIR, 'store.json');
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(BACKUP_DIR, { recursive: true });
+
+const ALLOWED_CATEGORIES = new Set([
+  'drink', 'groceries', 'food', 'transport', 'travel', 'sports',
+  'fun', 'digital', 'shopping', 'housing', 'daily', 'health',
+  'study', 'pets', 'social', 'other'
+]);
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.ico': 'image/x-icon'
+};
+
+// ---------- .env Loader ----------
+function loadEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    let val = trimmed.slice(eqIdx + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (!(key in process.env)) {
+      process.env[key] = val;
+    }
+  }
+}
+
+// ---------- Auth Helpers ----------
+function safeEqual(a, b) {
+  const bufA = Buffer.from(String(a || ''));
+  const bufB = Buffer.from(String(b || ''));
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function createToken() {
+  const payload = Buffer.from(
+    JSON.stringify({ exp: Date.now() + 30 * 24 * 60 * 60 * 1000 })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyToken(token) {
+  if (!APP_PASSWORD) return true;
+  if (!token || typeof token !== 'string') return false;
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [payload, sig] = parts;
+  const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+  if (!safeEqual(sig, expected)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return Number(data.exp) > Date.now();
+  } catch (_) {
+    return false;
+  }
+}
+
+function getBearerToken(req) {
+  const auth = req.headers.authorization || '';
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return '';
+}
+
+function requireAuth(req, res) {
+  if (!APP_PASSWORD) return true;
+  const token = getBearerToken(req);
+  if (!verifyToken(token)) {
+    sendJson(res, 401, { error: '请先输入访问密码解锁' });
+    return false;
+  }
+  return true;
+}
+
+// ---------- Storage Helpers ----------
+function readStore() {
+  if (!fs.existsSync(STORE_FILE)) {
+    return { expenses: [], settings: { budget: 0, theme: 'blue' }, updatedAt: 0 };
+  }
+  try {
+    const data = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8'));
+    return {
+      expenses: Array.isArray(data.expenses) ? data.expenses : [],
+      settings: data.settings && typeof data.settings === 'object' ? data.settings : { budget: 0, theme: 'blue' },
+      updatedAt: Number(data.updatedAt || 0)
+    };
+  } catch (_) {
+    return { expenses: [], settings: { budget: 0, theme: 'blue' }, updatedAt: 0 };
+  }
+}
+
+function backupDaily(content) {
+  const today = new Date().toISOString().slice(0, 10);
+  const backupPath = path.join(BACKUP_DIR, `store-${today}.json`);
+  if (!fs.existsSync(backupPath)) {
+    fs.writeFileSync(backupPath, content, 'utf8');
+  }
+  // Retain up to 30 daily backups
+  try {
+    const files = fs
+      .readdirSync(BACKUP_DIR)
+      .filter((f) => f.startsWith('store-') && f.endsWith('.json'))
+      .sort();
+    while (files.length > 30) {
+      const oldest = files.shift();
+      fs.unlinkSync(path.join(BACKUP_DIR, oldest));
+    }
+  } catch (_) {
+    // ignore cleanup errors
+  }
+}
+
+function writeStore(payload) {
+  const normalized = {
+    expenses: Array.isArray(payload.expenses)
+      ? payload.expenses.filter((i) => i && i.name && Number(i.price) > 0 && i.date)
+      : [],
+    settings:
+      payload.settings && typeof payload.settings === 'object'
+        ? payload.settings
+        : { budget: 0, theme: 'blue' },
+    updatedAt: Date.now()
+  };
+  const json = JSON.stringify(normalized, null, 2);
+  const tmpFile = `${STORE_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, json, 'utf8');
+  fs.renameSync(tmpFile, STORE_FILE);
+  backupDaily(json);
+  return normalized;
+}
+
+// ---------- HTTP Helpers ----------
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store'
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBytes = 15 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('请求体过大，请减少图片数量或压缩后再试'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(text ? JSON.parse(text) : {});
+      } catch (_) {
+        reject(new Error('JSON 格式错误'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+// ---------- Zhipu GLM-4V Order Screenshot Recognition ----------
+function getTodayStr() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function extractJsonArray(text) {
+  const cleaned = String(text || '')
+    .replace(/```json\s*/gi, '')
+    .replace(/```\s*/g, '')
+    .trim();
+  try {
+    const direct = JSON.parse(cleaned);
+    if (Array.isArray(direct)) return direct;
+    if (direct && Array.isArray(direct.items)) return direct.items;
+    if (direct && Array.isArray(direct.orders)) return direct.orders;
+  } catch (_) {
+    // fallback bracket scan
+  }
+  const start = cleaned.indexOf('[');
+  const end = cleaned.lastIndexOf(']');
+  if (start !== -1 && end > start) {
+    return JSON.parse(cleaned.slice(start, end + 1));
+  }
+  return [];
+}
+
+async function recognizeOrdersFromImages(images) {
+  if (!ZHIPU_API_KEY) {
+    throw new Error('服务器尚未配置 ZHIPU_API_KEY，请在 .env 文件中填入智谱 API Key');
+  }
+  const today = getTodayStr();
+  const prompt = `你是一个专业的记账订单识别助手。请仔细查看用户上传的购物软件订单记录截图（淘宝/京东/拼多多/美团/饿了么/微信支付/支付宝账单等），提取所有【实际已付款】的消费订单。
+
+严格规则：
+1. 忽略“已取消”、“交易关闭”、“已退款”、“退款成功”、“待付款”的订单。
+2. 金额必须取【实付款 / 实付 / 合计支付】金额，忽略划线原价、满减优惠金额。
+3. name 请精简到 2～14 个字，能一眼看懂买了什么（例如“瑞幸生椰拿铁”、“猫粮2kg”、“蓝牙耳机”）。
+4. date 格式为 YYYY-MM-DD；如果截图里没有具体年份，默认为今年；如果完全没显示日期，填 "${today}"。
+5. category 只能从以下 ID 中选最贴切的一个：
+   drink(饮品), groceries(买菜/生鲜/水果/超市), food(餐饮/外卖), transport(交通/打车/地铁), travel(旅行/机票/酒店), sports(运动/健身), fun(娱乐/电影/游戏), digital(数码/电子/订阅), shopping(购物/服饰/美妆), housing(居家/房租/水电), daily(日用/话费/理发), health(医疗/药品), study(学习/书籍), pets(宠物), social(人情/红包), other(其他)。
+6. 只返回合法 JSON 数组，不要输出任何解释或多余文字。格式示例：
+[{"name":"蓝牙耳机","price":129.9,"date":"${today}","category":"digital"}]`;
+
+  const content = [{ type: 'text', text: prompt }];
+  for (const img of images) {
+    const url = typeof img === 'string' ? img : img && img.dataUrl;
+    if (!url || !url.startsWith('data:image/')) continue;
+    content.push({
+      type: 'image_url',
+      image_url: { url }
+    });
+  }
+
+  if (content.length === 1) {
+    throw new Error('没有接收到有效的图片');
+  }
+
+  const resp = await fetch(ZHIPU_BASE_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${ZHIPU_API_KEY}`
+    },
+    body: JSON.stringify({
+      model: ZHIPU_MODEL,
+      temperature: 0.1,
+      messages: [{ role: 'user', content }]
+    })
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`视觉模型接口调用失败 (${resp.status}) ${errText.slice(0, 180)}`);
+  }
+
+  const data = await resp.json();
+  const replyText =
+    data &&
+    data.choices &&
+    data.choices[0] &&
+    data.choices[0].message &&
+    data.choices[0].message.content;
+
+  const rawItems = extractJsonArray(replyText);
+  return rawItems
+    .map((item) => {
+      const price = Math.round(Number(item.price) * 100) / 100;
+      if (!Number.isFinite(price) || price <= 0) return null;
+      const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || ''))
+        ? String(item.date)
+        : today;
+      const category = ALLOWED_CATEGORIES.has(item.category) ? item.category : 'other';
+      const name = String(item.name || '').trim().slice(0, 24) || '订单支出';
+      return { name, price, date: dateStr, category };
+    })
+    .filter(Boolean);
+}
+
+// ---------- Static File Server ----------
+function serveStatic(req, res, urlPath) {
+  let cleanPath = urlPath === '/' ? '/index.html' : urlPath;
+  if (cleanPath.startsWith('/data/') || cleanPath.startsWith('/backups/') || cleanPath === '/.env' || cleanPath === '/server.js') {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+  const filePath = path.join(ROOT, path.normalize(cleanPath).replace(/^(\.\.(\/|\\|$))+/, ''));
+  if (!filePath.startsWith(ROOT)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+  fs.readFile(filePath, (err, data) => {
+    if (err) {
+      res.writeHead(404);
+      res.end('Not found');
+      return;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': ext === '.html' || ext === '.js' || ext === '.css' ? 'no-cache' : 'public, max-age=86400'
+    });
+    res.end(data);
+  });
+}
+
+// ---------- Router ----------
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const pathname = url.pathname;
+
+  try {
+    if (pathname === '/api/health' && req.method === 'GET') {
+      sendJson(res, 200, {
+        ok: true,
+        mode: 'cloud',
+        authRequired: Boolean(APP_PASSWORD),
+        ocrConfigured: Boolean(ZHIPU_API_KEY),
+        model: ZHIPU_MODEL
+      });
+      return;
+    }
+
+    if (pathname === '/api/auth/login' && req.method === 'POST') {
+      if (!APP_PASSWORD) {
+        sendJson(res, 200, { token: '', authRequired: false });
+        return;
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      if (!safeEqual(body.password || '', APP_PASSWORD)) {
+        sendJson(res, 401, { error: '密码不正确' });
+        return;
+      }
+      sendJson(res, 200, { token: createToken(), authRequired: true });
+      return;
+    }
+
+    if (pathname === '/api/data' && req.method === 'GET') {
+      if (!requireAuth(req, res)) return;
+      sendJson(res, 200, readStore());
+      return;
+    }
+
+    if (pathname === '/api/data' && req.method === 'PUT') {
+      if (!requireAuth(req, res)) return;
+      const body = await readJsonBody(req, 5 * 1024 * 1024);
+      const saved = writeStore(body);
+      sendJson(res, 200, { ok: true, updatedAt: saved.updatedAt, count: saved.expenses.length });
+      return;
+    }
+
+    if (pathname === '/api/ocr-orders' && req.method === 'POST') {
+      if (!requireAuth(req, res)) return;
+      const body = await readJsonBody(req, 15 * 1024 * 1024);
+      const images = Array.isArray(body.images) ? body.images.slice(0, 6) : [];
+      if (images.length === 0) {
+        sendJson(res, 400, { error: '请先选择至少一张订单截图' });
+        return;
+      }
+      const items = await recognizeOrdersFromImages(images);
+      sendJson(res, 200, { ok: true, items });
+      return;
+    }
+
+    serveStatic(req, res, pathname);
+  } catch (err) {
+    sendJson(res, 500, { error: err.message || '服务器内部错误' });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`随手记后端已启动: http://${HOST}:${PORT}`);
+  console.log(`- 访问密码保护: ${APP_PASSWORD ? '已开启' : '未设置（建议在 .env 中设置 APP_PASSWORD）'}`);
+  console.log(`- 截图识别 API: ${ZHIPU_API_KEY ? `已配置 (${ZHIPU_MODEL})` : '未配置（请在 .env 中填入 ZHIPU_API_KEY）'}`);
+});

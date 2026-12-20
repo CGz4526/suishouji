@@ -4,6 +4,7 @@
   const STORAGE_KEY = 'suishouji_expenses_v1';
   const SETTINGS_KEY = 'suishouji_settings_v1';
   const INIT_KEY = 'suishouji_initialized_v1';
+  const TOKEN_KEY = 'suishouji_cloud_token_v1';
 
   const DEFAULT_QUICK_TAGS = ['午饭', '晚饭', '咖啡', '奶茶', '打车', '买菜', '运动', '电影'];
 
@@ -179,6 +180,7 @@
 
   function saveExpenses() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.expenses));
+    scheduleCloudSync();
   }
 
   function loadSettings() {
@@ -193,6 +195,7 @@
 
   function saveSettings() {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+    scheduleCloudSync();
   }
 
   // ---------- State ----------
@@ -211,7 +214,18 @@
     lastAddedId: null,
     openSwipeEl: null,
     undoItem: null,
-    toastTimer: null
+    toastTimer: null,
+    cloud: {
+      available: false,
+      authRequired: false,
+      ocrConfigured: false,
+      model: '',
+      token: localStorage.getItem(TOKEN_KEY) || '',
+      syncing: false,
+      lastSyncAt: 0,
+      syncTimer: null
+    },
+    ocrItems: []
   };
 
   // ---------- DOM Refs ----------
@@ -250,6 +264,25 @@
     parsePreview: $('parsePreview'),
     parsePreviewText: $('parsePreviewText'),
     voiceTriggerBtn: $('voiceTriggerBtn'),
+    ocrTriggerBtn: $('ocrTriggerBtn'),
+    ocrFileInput: $('ocrFileInput'),
+    ocrSheet: $('ocrSheet'),
+    ocrStatusText: $('ocrStatusText'),
+    ocrChooseBtn: $('ocrChooseBtn'),
+    ocrDemoBtn: $('ocrDemoBtn'),
+    ocrResultWrap: $('ocrResultWrap'),
+    ocrCheckAll: $('ocrCheckAll'),
+    ocrSelectedCount: $('ocrSelectedCount'),
+    ocrSelectedSum: $('ocrSelectedSum'),
+    ocrItemsList: $('ocrItemsList'),
+    ocrConfirmBtn: $('ocrConfirmBtn'),
+    cloudStatusDesc: $('cloudStatusDesc'),
+    syncNowBtn: $('syncNowBtn'),
+    logoutCloudBtn: $('logoutCloudBtn'),
+    lockSheet: $('lockSheet'),
+    lockForm: $('lockForm'),
+    lockPasswordInput: $('lockPasswordInput'),
+    lockError: $('lockError'),
     toast: $('toast'),
     toastText: $('toastText'),
     toastAction: $('toastAction'),
@@ -323,8 +356,8 @@
   }
 
   function closeAllSheets(keepBackdrop) {
-    [dom.voiceSheet, dom.editSheet, dom.monthSheet, dom.settingsSheet].forEach((s) => {
-      s.classList.add('hidden');
+    [dom.voiceSheet, dom.editSheet, dom.monthSheet, dom.settingsSheet, dom.ocrSheet, dom.lockSheet].forEach((s) => {
+      if (s) s.classList.add('hidden');
     });
     if (!keepBackdrop) {
       dom.sheetBackdrop.classList.add('hidden');
@@ -1086,7 +1119,149 @@
     dom.settingsBtn.addEventListener('click', () => {
       dom.budgetInput.value = state.settings.budget > 0 ? String(state.settings.budget) : '';
       renderThemeSwatches();
+      updateCloudStatusUI();
       openSheet(dom.settingsSheet);
+    });
+
+    dom.syncNowBtn.addEventListener('click', () => {
+      pushCloudData(true);
+    });
+
+    dom.logoutCloudBtn.addEventListener('click', () => {
+      state.cloud.token = '';
+      localStorage.removeItem(TOKEN_KEY);
+      closeAllSheets();
+      openSheet(dom.lockSheet);
+    });
+
+    // Cloud lock form
+    dom.lockForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      dom.lockError.classList.add('hidden');
+      const password = dom.lockPasswordInput.value;
+      try {
+        const res = await fetch('./api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          dom.lockError.textContent = data.error || '密码不正确';
+          dom.lockError.classList.remove('hidden');
+          return;
+        }
+        state.cloud.token = data.token || '';
+        localStorage.setItem(TOKEN_KEY, state.cloud.token);
+        dom.lockPasswordInput.value = '';
+        closeAllSheets();
+        await pullCloudData();
+        showToast('已解锁并同步云端账本');
+      } catch (_) {
+        dom.lockError.textContent = '网络错误，请稍后重试';
+        dom.lockError.classList.remove('hidden');
+      }
+    });
+
+    // OCR Order Screenshot Import
+    dom.ocrTriggerBtn.addEventListener('click', () => {
+      if (state.cloud.available && state.cloud.authRequired && !state.cloud.token) {
+        openSheet(dom.lockSheet);
+        return;
+      }
+      dom.ocrStatusText.textContent = state.cloud.ocrConfigured
+        ? `已连接 ${state.cloud.model || '智谱视觉模型'}，选择淘宝/京东/拼多多/美团/微信账单截图即可自动识别多笔订单。`
+        : '当前为纯前端预览模式（部署到云服务器并配置智谱 API Key 后即可真实识图），你也可以点「示例预览」体验批量确认界面。';
+      openSheet(dom.ocrSheet);
+    });
+
+    dom.ocrChooseBtn.addEventListener('click', () => {
+      if (!state.cloud.ocrConfigured) {
+        showToast('请先在服务器 .env 中配置 ZHIPU_API_KEY');
+        return;
+      }
+      dom.ocrFileInput.click();
+    });
+
+    dom.ocrFileInput.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []).slice(0, 6);
+      dom.ocrFileInput.value = '';
+      if (files.length === 0) return;
+      await handleOcrUpload(files);
+    });
+
+    dom.ocrDemoBtn.addEventListener('click', () => {
+      state.ocrItems = [
+        { checked: true, name: '瑞幸生椰拿铁', price: 19.9, date: getTodayStr(), category: 'drink' },
+        { checked: true, name: '羽毛球场地费', price: 68, date: getTodayStr(), category: 'sports' },
+        { checked: true, name: '猫粮 2kg', price: 129.5, date: getOffsetDateStr(-1), category: 'pets' }
+      ];
+      dom.ocrStatusText.textContent = '这是示例识别结果，你可以取消勾选、修改名称/价格/分类后一键记入：';
+      renderOcrResults();
+    });
+
+    dom.ocrCheckAll.addEventListener('change', () => {
+      const checked = dom.ocrCheckAll.checked;
+      state.ocrItems.forEach((it) => { it.checked = checked; });
+      renderOcrResults();
+    });
+
+    dom.ocrItemsList.addEventListener('input', (e) => {
+      const row = e.target.closest('[data-ocr-idx]');
+      if (!row) return;
+      const idx = Number(row.dataset.ocrIdx);
+      const item = state.ocrItems[idx];
+      if (!item) return;
+      if (e.target.classList.contains('ocr-edit-name')) {
+        item.name = e.target.value;
+      } else if (e.target.classList.contains('ocr-edit-price')) {
+        const val = parseFloat(e.target.value);
+        item.price = Number.isFinite(val) ? val : 0;
+        updateOcrSummary();
+      }
+    });
+
+    dom.ocrItemsList.addEventListener('change', (e) => {
+      const row = e.target.closest('[data-ocr-idx]');
+      if (!row) return;
+      const idx = Number(row.dataset.ocrIdx);
+      const item = state.ocrItems[idx];
+      if (!item) return;
+      if (e.target.classList.contains('ocr-item-check')) {
+        item.checked = e.target.checked;
+        updateOcrSummary();
+      } else if (e.target.classList.contains('ocr-edit-cat')) {
+        item.category = e.target.value;
+      } else if (e.target.classList.contains('ocr-edit-date')) {
+        item.date = e.target.value || getTodayStr();
+      }
+    });
+
+    dom.ocrConfirmBtn.addEventListener('click', () => {
+      const selected = state.ocrItems.filter((i) => i.checked && Number(i.price) > 0);
+      if (selected.length === 0) {
+        showToast('请至少勾选一笔有效订单');
+        return;
+      }
+      const nowTs = Date.now();
+      selected.forEach((it, idx) => {
+        state.expenses.unshift({
+          id: generateId(),
+          name: String(it.name || '').trim() || '订单支出',
+          price: Math.round(Number(it.price) * 100) / 100,
+          category: it.category || 'other',
+          date: it.date || getTodayStr(),
+          note: '截图导入',
+          createdAt: nowTs + idx
+        });
+      });
+      localStorage.setItem(INIT_KEY, '1');
+      saveExpenses();
+      state.ocrItems = [];
+      dom.ocrResultWrap.classList.add('hidden');
+      closeAllSheets();
+      render();
+      showToast(`已批量记入 ${selected.length} 笔订单`);
     });
 
     dom.themeSwatchGrid.addEventListener('click', (e) => {
@@ -1162,6 +1337,217 @@
     ).join('');
   }
 
+  // ---------- Cloud Sync ----------
+  function authHeaders(extra = {}) {
+    const h = { ...extra };
+    if (state.cloud.token) h.Authorization = `Bearer ${state.cloud.token}`;
+    return h;
+  }
+
+  function updateCloudStatusUI() {
+    if (!dom.cloudStatusDesc) return;
+    if (!state.cloud.available) {
+      dom.cloudStatusDesc.textContent = '当前为纯本地模式（GitHub Pages）。部署到你的云服务器 gtworkout.top 后，将自动开启密码保护、数据同步与智谱截图识别。';
+      dom.syncNowBtn.classList.add('hidden');
+      dom.logoutCloudBtn.classList.add('hidden');
+      return;
+    }
+    const timeStr = state.cloud.lastSyncAt
+      ? new Date(state.cloud.lastSyncAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+      : '尚未同步';
+    const ocrText = state.cloud.ocrConfigured ? `截图识别：已启用 (${state.cloud.model})` : '截图识别：未配置 ZHIPU_API_KEY';
+    dom.cloudStatusDesc.textContent = `云端同步：已连接（上次 ${timeStr}） · ${ocrText}`;
+    dom.syncNowBtn.classList.remove('hidden');
+    dom.logoutCloudBtn.classList.toggle('hidden', !state.cloud.authRequired);
+  }
+
+  async function initCloud() {
+    try {
+      const res = await fetch('./api/health', { cache: 'no-store' });
+      if (!res.ok) return;
+      const health = await res.json();
+      if (!health || health.mode !== 'cloud') return;
+      state.cloud.available = true;
+      state.cloud.authRequired = Boolean(health.authRequired);
+      state.cloud.ocrConfigured = Boolean(health.ocrConfigured);
+      state.cloud.model = health.model || '';
+      updateCloudStatusUI();
+
+      if (state.cloud.authRequired && !state.cloud.token) {
+        openSheet(dom.lockSheet);
+        return;
+      }
+      await pullCloudData();
+    } catch (_) {
+      // Static mode (GitHub Pages / local preview)
+    }
+  }
+
+  async function pullCloudData() {
+    if (!state.cloud.available) return;
+    try {
+      const res = await fetch('./api/data', { headers: authHeaders(), cache: 'no-store' });
+      if (res.status === 401) {
+        state.cloud.token = '';
+        localStorage.removeItem(TOKEN_KEY);
+        openSheet(dom.lockSheet);
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      const cloudExpenses = Array.isArray(data.expenses) ? data.expenses : [];
+      if (cloudExpenses.length > 0 || Number(data.updatedAt || 0) > 0) {
+        state.expenses = cloudExpenses;
+        if (data.settings && typeof data.settings === 'object') {
+          state.settings = { ...state.settings, ...data.settings };
+          state.settings.theme = applyTheme(state.settings.theme);
+        }
+        localStorage.setItem(INIT_KEY, '1');
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.expenses));
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+        state.cloud.lastSyncAt = Number(data.updatedAt || Date.now());
+        render();
+      } else if (state.expenses.length > 0) {
+        await pushCloudData(false);
+      }
+      updateCloudStatusUI();
+    } catch (_) {
+      // offline fallback
+    }
+  }
+
+  function scheduleCloudSync() {
+    if (!state.cloud.available) return;
+    if (state.cloud.authRequired && !state.cloud.token) return;
+    clearTimeout(state.cloud.syncTimer);
+    state.cloud.syncTimer = setTimeout(() => pushCloudData(false), 600);
+  }
+
+  async function pushCloudData(manual) {
+    if (!state.cloud.available) return;
+    if (state.cloud.authRequired && !state.cloud.token) {
+      if (manual) openSheet(dom.lockSheet);
+      return;
+    }
+    try {
+      const res = await fetch('./api/data', {
+        method: 'PUT',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ expenses: state.expenses, settings: state.settings })
+      });
+      if (res.status === 401) {
+        state.cloud.token = '';
+        localStorage.removeItem(TOKEN_KEY);
+        openSheet(dom.lockSheet);
+        return;
+      }
+      if (!res.ok) throw new Error('sync failed');
+      const data = await res.json();
+      state.cloud.lastSyncAt = Number(data.updatedAt || Date.now());
+      updateCloudStatusUI();
+      if (manual) showToast('已同步到云服务器');
+    } catch (_) {
+      if (manual) showToast('同步失败，数据已先保存在本机');
+    }
+  }
+
+  // ---------- OCR Image Compression & Rendering ----------
+  function compressImageToDataUrl(file, maxWidth = 1600, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        let { width, height } = img;
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('图片读取失败'));
+      };
+      img.src = url;
+    });
+  }
+
+  async function handleOcrUpload(files) {
+    dom.ocrStatusText.textContent = `正在压缩并识别 ${files.length} 张截图，请稍候（约 2～6 秒）…`;
+    dom.ocrResultWrap.classList.add('hidden');
+    try {
+      const images = [];
+      for (const f of files) {
+        const dataUrl = await compressImageToDataUrl(f);
+        images.push({ dataUrl });
+      }
+      const res = await fetch('./api/ocr-orders', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ images })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || '识别失败');
+      }
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (items.length === 0) {
+        dom.ocrStatusText.textContent = '未识别到有效已付款订单，请换一张更清晰的订单截图重试。';
+        return;
+      }
+      state.ocrItems = items.map((it) => ({ ...it, checked: true }));
+      dom.ocrStatusText.textContent = `共识别到 ${items.length} 笔订单，确认无误后点「一键记入」：`;
+      renderOcrResults();
+    } catch (err) {
+      dom.ocrStatusText.textContent = `识别失败：${err.message}`;
+    }
+  }
+
+  function updateOcrSummary() {
+    const selected = state.ocrItems.filter((i) => i.checked && Number(i.price) > 0);
+    const sum = selected.reduce((s, i) => s + Number(i.price || 0), 0);
+    dom.ocrSelectedCount.textContent = String(selected.length);
+    dom.ocrSelectedSum.textContent = `¥${formatMoney(sum)}`;
+    dom.ocrCheckAll.checked = state.ocrItems.length > 0 && selected.length === state.ocrItems.length;
+    dom.ocrConfirmBtn.textContent = `一键记入所选订单（${selected.length} 笔）`;
+  }
+
+  function renderOcrResults() {
+    if (state.ocrItems.length === 0) {
+      dom.ocrResultWrap.classList.add('hidden');
+      return;
+    }
+    dom.ocrResultWrap.classList.remove('hidden');
+    const catOptions = ExpenseParser.CATEGORIES.map(
+      (c) => `<option value="${c.id}">${c.emoji} ${c.name}</option>`
+    ).join('');
+    dom.ocrItemsList.innerHTML = state.ocrItems
+      .map(
+        (it, idx) => `
+          <div class="ocr-item-card" data-ocr-idx="${idx}">
+            <input class="ocr-item-check" type="checkbox"${it.checked ? ' checked' : ''} />
+            <div class="ocr-item-main">
+              <div class="ocr-item-row">
+                <input class="ocr-edit-name" type="text" value="${escapeHtml(it.name)}" />
+                <input class="ocr-edit-price" type="number" step="0.01" inputmode="decimal" value="${it.price}" />
+              </div>
+              <div class="ocr-edit-meta">
+                <select class="ocr-edit-cat" data-val="${it.category}">${catOptions.replace(`value="${it.category}"`, `value="${it.category}" selected`)}</select>
+                <input class="ocr-edit-date" type="date" value="${it.date}" />
+              </div>
+            </div>
+          </div>`
+      )
+      .join('');
+    updateOcrSummary();
+  }
+
   // ---------- Register Service Worker ----------
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -1171,4 +1557,5 @@
   state.settings.theme = applyTheme(state.settings.theme);
   bindEvents();
   render();
+  initCloud();
 })();

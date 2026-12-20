@@ -1,0 +1,14 @@
+[Unit]
+Description=Suishouji Expense Tracker Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/var/www/suishouji
+ExecStart=/usr/bin/node /var/www/suishouji/server.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
