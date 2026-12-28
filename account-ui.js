@@ -131,10 +131,15 @@
       .ua-app-link:hover{background:rgba(148,163,184,0.18)}
       .ua-app-link.current{border-color:var(--accent,var(--todo,#3b82f6));background:rgba(59,130,246,0.12)}
       .ua-footer-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.16)}
+      @media (max-width: 767px){
+        .ua-input{font-size:16px}
+      }
       @media (max-width: 520px){
         .ua-backdrop{align-items:flex-end;padding:0}
         .ua-modal{border-radius:24px 24px 0 0;max-height:92dvh;padding:18px 16px calc(20px + env(safe-area-inset-bottom,0px))}
       }
+      :root.ua-kb-open .ua-backdrop{align-items:flex-end!important;padding-bottom:var(--ua-kb-offset,0px)!important}
+      :root.ua-kb-open .ua-modal{max-height:calc(var(--ua-vv-height,92dvh) - 12px)!important}
     `;
     document.head.appendChild(style);
   }
@@ -285,6 +290,46 @@
       q('#uaPwdMsg').textContent = '';
     }
 
+    function syncUaViewport() {
+      const vv = window.visualViewport;
+      if (!vv) return;
+      const layoutH = window.innerHeight || document.documentElement.clientHeight || 0;
+      const rawOffset = Math.max(0, Math.round(layoutH - (vv.height + vv.offsetTop)));
+      const kbOpen = layoutH - vv.height > 80;
+      document.documentElement.style.setProperty('--ua-kb-offset', `${kbOpen ? rawOffset : 0}px`);
+      document.documentElement.style.setProperty('--ua-vv-height', `${Math.round(vv.height)}px`);
+      document.documentElement.classList.toggle('ua-kb-open', kbOpen && !backdrop.hidden);
+    }
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', syncUaViewport);
+      window.visualViewport.addEventListener('scroll', syncUaViewport);
+    }
+
+    backdrop.addEventListener('focusin', (e) => {
+      const t = e.target;
+      if (!t || !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      if (['file', 'checkbox', 'radio'].includes(String(t.type || '').toLowerCase())) return;
+      syncUaViewport();
+      setTimeout(() => {
+        syncUaViewport();
+        if (window.innerWidth < 768 && document.activeElement === t) {
+          try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+        }
+      }, 150);
+      setTimeout(() => {
+        syncUaViewport();
+        if (window.innerWidth < 768 && document.activeElement === t) {
+          try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+        }
+      }, 360);
+    });
+
+    backdrop.addEventListener('focusout', () => {
+      setTimeout(syncUaViewport, 140);
+      setTimeout(syncUaViewport, 320);
+    });
+
     function open(user, initialTab = 'profile') {
       currentUser = user || { username: 'cangyue', displayName: '香布布', avatar: '', bio: '' };
       draftAvatar = currentUser.avatar || '';
@@ -296,10 +341,13 @@
       switchPanel(initialTab);
       syncPreview();
       backdrop.hidden = false;
+      syncUaViewport();
     }
 
     function close() {
       backdrop.hidden = true;
+      document.documentElement.classList.remove('ua-kb-open');
+      document.documentElement.style.setProperty('--ua-kb-offset', '0px');
     }
 
     backdrop.addEventListener('click', (e) => {

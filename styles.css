@@ -851,7 +851,7 @@ textarea {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: 0;
+  bottom: var(--kb-offset, 0px);
   width: 100%;
   max-width: 560px;
   z-index: 40;
@@ -861,6 +861,38 @@ textarea {
   -webkit-backdrop-filter: saturate(180%) blur(24px);
   border-top: 0.5px solid var(--border);
   box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.06);
+  transition: bottom 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root.kb-open .quick-bar {
+  padding-bottom: 8px;
+}
+
+@media (max-width: 959px) {
+  :root.kb-open .app-shell {
+    height: var(--vv-height, 100dvh);
+  }
+}
+
+@media (max-width: 767px) {
+  :root.kb-open .sheet {
+    bottom: var(--kb-offset, 0px);
+    max-height: calc(var(--vv-height, 88dvh) - 12px);
+    padding-bottom: 12px;
+  }
+
+  :root.kb-open .auth-overlay {
+    align-items: flex-start;
+    padding-top: 20px;
+    padding-bottom: calc(20px + var(--kb-offset, 0px));
+  }
+
+  .ocr-edit-name,
+  .ocr-edit-price,
+  .ocr-edit-cat,
+  .ocr-edit-date {
+    font-size: 16px !important;
+  }
 }
 
 .parse-preview {

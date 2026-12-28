@@ -495,7 +495,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, {
         ok: true,
         mode: 'cloud',
-        version: 'v1.2.1',
+        version: 'v1.2.2',
         authRequired: unifiedAuth.isPasswordRequired(acc),
         authenticated: authed,
         user: authed ? unifiedAuth.publicUser(acc) : null,
