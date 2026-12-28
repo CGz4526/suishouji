@@ -1,12 +1,12 @@
-const CACHE_NAME = 'suishouji-v16';
+const CACHE_NAME = 'suishouji-v17';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=120',
-  './parser.js?v=120',
-  './voice.js?v=120',
-  './account-ui.js?v=120',
-  './app.js?v=120',
+  './styles.css?v=121',
+  './parser.js?v=121',
+  './voice.js?v=121',
+  './account-ui.js?v=121',
+  './app.js?v=121',
   './manifest.webmanifest',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',

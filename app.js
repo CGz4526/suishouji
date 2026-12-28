@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.2.0';
+  const APP_VERSION = 'v1.2.1';
   const STORAGE_KEY = 'suishouji_expenses_v1';
   const SETTINGS_KEY = 'suishouji_settings_v1';
   const INIT_KEY = 'suishouji_initialized_v1';
@@ -1262,6 +1262,15 @@
         closeAllSheets();
       }
     });
+
+    const lockEyeBtn = $('lockEyeBtn');
+    if (lockEyeBtn && dom.lockPasswordInput) {
+      lockEyeBtn.addEventListener('click', () => {
+        const hidden = dom.lockPasswordInput.type === 'password';
+        dom.lockPasswordInput.type = hidden ? 'text' : 'password';
+        lockEyeBtn.textContent = hidden ? '隐藏' : '显示';
+      });
+    }
 
     // Unified account lock form
     dom.lockForm.addEventListener('submit', async (e) => {

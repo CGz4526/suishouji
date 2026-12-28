@@ -16,7 +16,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icons/icon-512.png" />
 
-  <link rel="stylesheet" href="./styles.css?v=120" />
+  <link rel="stylesheet" href="./styles.css?v=121" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -67,7 +67,7 @@
                 <span class="summary-label">本月总支出</span>
                 <span id="versionBadge" class="version-badge" title="点击查看同步状态">
                   <span id="syncDot" class="sync-dot"></span>
-                  <span id="versionText">v1.2.0</span>
+                  <span id="versionText">v1.2.1</span>
                 </span>
               </div>
               <div class="summary-amount">
@@ -442,32 +442,56 @@
     </div>
   </div>
 
-  <!-- UNIFIED ACCOUNT LOGIN SHEET -->
-  <div id="lockSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="lockSheetTitle">
-    <div class="sheet-handle"></div>
-    <div class="sheet-header">
-      <h2 id="lockSheetTitle">登录随手记</h2>
+  <!-- UNIFIED ACCOUNT FULL-SCREEN LOGIN -->
+  <div id="lockSheet" class="auth-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="lockSheetTitle">
+    <div class="auth-shell">
+      <div class="auth-brand-pane">
+        <div class="auth-brand-top">
+          <img src="./icons/icon-192.png" alt="随手记" class="auth-logo" />
+          <span class="auth-eyebrow">SUISHOUJI · v1.2.1</span>
+        </div>
+        <h2 id="lockSheetTitle" class="auth-brand-title">随手记 · 极简记账</h2>
+        <p class="auth-brand-desc">语音记账、订单截图自动识别与云端同步。使用统一账号登录，同域四应用免密互通。</p>
+        <div class="auth-ecosystem">
+          <span class="auth-eco-pill">🌌 总控台</span>
+          <span class="auth-eco-pill">🏋️ 健身</span>
+          <span class="auth-eco-pill is-current">🪙 随手记</span>
+          <span class="auth-eco-pill">⚡ 念记</span>
+        </div>
+      </div>
+
+      <div class="auth-form-pane">
+        <div class="auth-form-head">
+          <h3>欢迎回来</h3>
+          <p>请使用四应用统一账号登录</p>
+        </div>
+        <form id="lockForm" class="auth-form">
+          <div class="auth-field">
+            <label for="lockUsername">用户名</label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">👤</span>
+              <input id="lockUsername" type="text" class="auth-input" placeholder="输入用户名（如 cangyue）" autocomplete="username" value="cangyue" required />
+            </div>
+          </div>
+          <div class="auth-field">
+            <label for="lockPasswordInput">密码</label>
+            <div class="auth-input-wrap">
+              <span class="auth-input-icon" aria-hidden="true">🔒</span>
+              <input id="lockPasswordInput" type="password" class="auth-input" placeholder="输入统一账号密码" autocomplete="current-password" required />
+              <button type="button" id="lockEyeBtn" class="auth-eye-btn" aria-label="显示或隐藏密码">显示</button>
+            </div>
+          </div>
+          <div id="lockError" class="auth-error hidden"></div>
+          <button class="btn-primary auth-submit-btn" type="submit">登录并同步账本</button>
+        </form>
+        <div class="auth-footnote">登录态在 *.gtworkout.top 下自动安全保持</div>
+      </div>
     </div>
-    <form id="lockForm" class="sheet-body">
-      <div class="ios-guide" style="padding: 4px 0 12px;">
-        <div class="settings-desc">使用四应用统一账号登录（一次登录在 *.gtworkout.top 下自动共享）。</div>
-      </div>
-      <div class="form-group">
-        <label class="field-label" for="lockUsername">用户名</label>
-        <input id="lockUsername" type="text" placeholder="用户名（如 cangyue）" autocomplete="username" value="cangyue" required />
-      </div>
-      <div class="form-group">
-        <label class="field-label" for="lockPasswordInput">密码</label>
-        <input id="lockPasswordInput" type="password" placeholder="请输入统一账号密码" autocomplete="current-password" required />
-      </div>
-      <div id="lockError" class="lock-error hidden"></div>
-      <button class="btn-primary btn-full" type="submit">登录并同步</button>
-    </form>
   </div>
 
-  <script src="./parser.js?v=120"></script>
-  <script src="./voice.js?v=120"></script>
-  <script src="./account-ui.js?v=120"></script>
-  <script src="./app.js?v=120"></script>
+  <script src="./parser.js?v=121"></script>
+  <script src="./voice.js?v=121"></script>
+  <script src="./account-ui.js?v=121"></script>
+  <script src="./app.js?v=121"></script>
 </body>
 </html>
