@@ -12,6 +12,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { createUnifiedAuth } = require('./unified-auth');
 
 const ROOT = __dirname;
 loadEnvFile(path.join(ROOT, '.env'));
@@ -43,6 +44,12 @@ const STORE_FILE = path.join(DATA_DIR, 'store.json');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
+
+const unifiedAuth = createUnifiedAuth({
+  appRoot: ROOT,
+  fallbackPassword: APP_PASSWORD,
+  fallbackUsername: process.env.APP_USERNAME || 'cangyue',
+});
 
 const ALLOWED_CATEGORIES = new Set([
   'drink', 'groceries', 'food', 'transport', 'travel', 'sports',
@@ -124,10 +131,8 @@ function getBearerToken(req) {
 }
 
 function requireAuth(req, res) {
-  if (!APP_PASSWORD) return true;
-  const token = getBearerToken(req);
-  if (!verifyToken(token)) {
-    sendJson(res, 401, { error: '请先输入访问密码解锁' });
+  if (!unifiedAuth.isRequestAuthed(req)) {
+    sendJson(res, 401, { error: '请先登录统一账号解锁' });
     return false;
   }
   return true;
@@ -151,7 +156,7 @@ function readStore() {
 }
 
 function backupDaily(content) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getTodayStr();
   const backupPath = path.join(BACKUP_DIR, `store-${today}.json`);
   if (!fs.existsSync(backupPath)) {
     fs.writeFileSync(backupPath, content, 'utf8');
@@ -172,14 +177,35 @@ function backupDaily(content) {
 }
 
 function writeStore(payload) {
+  const sanitizedExpenses = Array.isArray(payload.expenses)
+    ? payload.expenses
+        .map((i) => {
+          if (!i || typeof i !== 'object') return null;
+          const price = Math.round(Number(i.price) * 100) / 100;
+          const date = String(i.date || '').trim();
+          const name = String(i.name || '').trim().slice(0, 80);
+          if (!name || !Number.isFinite(price) || price <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+            return null;
+          }
+          return {
+            id: String(i.id || `exp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`).slice(0, 64),
+            name,
+            price,
+            category: ALLOWED_CATEGORIES.has(i.category) ? i.category : 'other',
+            date,
+            note: String(i.note || '').trim().slice(0, 200),
+            createdAt: Number(i.createdAt) || Date.now()
+          };
+        })
+        .filter(Boolean)
+    : [];
+  const rawSettings = payload.settings && typeof payload.settings === 'object' ? payload.settings : {};
   const normalized = {
-    expenses: Array.isArray(payload.expenses)
-      ? payload.expenses.filter((i) => i && i.name && Number(i.price) > 0 && i.date)
-      : [],
-    settings:
-      payload.settings && typeof payload.settings === 'object'
-        ? payload.settings
-        : { budget: 0, theme: 'blue' },
+    expenses: sanitizedExpenses,
+    settings: {
+      budget: Math.max(0, Number(rawSettings.budget) || 0),
+      theme: typeof rawSettings.theme === 'string' ? rawSettings.theme.slice(0, 32) : 'blue'
+    },
     updatedAt: Date.now()
   };
   const json = JSON.stringify(normalized, null, 2);
@@ -413,14 +439,31 @@ async function transcribeAudio(audioBase64, mimeType) {
 
 // ---------- Static File Server ----------
 function serveStatic(req, res, urlPath) {
-  let cleanPath = urlPath === '/' ? '/index.html' : urlPath;
-  if (cleanPath.startsWith('/data/') || cleanPath.startsWith('/backups/') || cleanPath === '/.env' || cleanPath === '/server.js') {
+  let cleanPath;
+  try {
+    cleanPath = decodeURIComponent(urlPath === '/' ? '/index.html' : urlPath);
+  } catch (_) {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
+  const segments = cleanPath.split('/').filter(Boolean);
+  // 禁止访问任何隐藏文件/目录（.env/.git/.gitignore 等）及内部目录/源码
+  if (
+    segments.some((s) => s.startsWith('.') || s === '..') ||
+    cleanPath.startsWith('/data/') ||
+    cleanPath.startsWith('/backups/') ||
+    cleanPath.startsWith('/deploy/') ||
+    cleanPath === '/server.js' ||
+    cleanPath === '/unified-auth.js' ||
+    cleanPath === '/package.json'
+  ) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
   }
   const filePath = path.join(ROOT, path.normalize(cleanPath).replace(/^(\.\.(\/|\\|$))+/, ''));
-  if (!filePath.startsWith(ROOT)) {
+  if (!filePath.startsWith(ROOT + path.sep)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
@@ -447,10 +490,15 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (pathname === '/api/health' && req.method === 'GET') {
+      const acc = unifiedAuth.loadAccount();
+      const authed = unifiedAuth.isRequestAuthed(req);
       sendJson(res, 200, {
         ok: true,
         mode: 'cloud',
-        authRequired: Boolean(APP_PASSWORD),
+        version: 'v1.2.0',
+        authRequired: unifiedAuth.isPasswordRequired(acc),
+        authenticated: authed,
+        user: authed ? unifiedAuth.publicUser(acc) : null,
         ocrConfigured: Boolean(ZHIPU_API_KEY),
         model: ZHIPU_MODEL,
         asrConfigured: Boolean(SILICONFLOW_API_KEY),
@@ -459,17 +507,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (pathname === '/api/auth/login' && req.method === 'POST') {
-      if (!APP_PASSWORD) {
-        sendJson(res, 200, { token: '', authRequired: false });
-        return;
-      }
-      const body = await readJsonBody(req, 16 * 1024);
-      if (!safeEqual(body.password || '', APP_PASSWORD)) {
-        sendJson(res, 401, { error: '密码不正确' });
-        return;
-      }
-      sendJson(res, 200, { token: createToken(), authRequired: true });
+    if (await unifiedAuth.handleAccountRoutes(req, res, pathname, req.method)) {
       return;
     }
 

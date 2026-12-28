@@ -16,7 +16,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icons/icon-512.png" />
 
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=120" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -35,12 +35,23 @@
           <button id="tabStats" class="seg-btn" role="tab" aria-selected="false" type="button">统计</button>
         </div>
 
-        <button id="settingsBtn" class="icon-btn" type="button" aria-label="设置与导出">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" fill="none" stroke="currentColor" stroke-width="1.8"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-          </svg>
-        </button>
+        <div class="header-right-tools">
+          <nav class="pc-app-links" aria-label="其他服务">
+            <a href="https://home.gtworkout.top" target="_blank" rel="noopener" class="pc-app-pill">🌌 总控</a>
+            <a href="https://gtworkout.top" target="_blank" rel="noopener" class="pc-app-pill">🏋️ 健身</a>
+            <a href="https://todo.gtworkout.top" target="_blank" rel="noopener" class="pc-app-pill">⚡ 念记</a>
+          </nav>
+          <button id="profileBtn" class="profile-chip-btn" type="button" aria-label="个人资料与统一账号" title="个人资料与统一账号">
+            <span id="headerAvatar"></span>
+            <span id="headerUserName" class="profile-chip-name">香布布</span>
+          </button>
+          <button id="settingsBtn" class="icon-btn" type="button" aria-label="设置与导出">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -56,7 +67,7 @@
                 <span class="summary-label">本月总支出</span>
                 <span id="versionBadge" class="version-badge" title="点击查看同步状态">
                   <span id="syncDot" class="sync-dot"></span>
-                  <span id="versionText">v1.11</span>
+                  <span id="versionText">v1.2.0</span>
                 </span>
               </div>
               <div class="summary-amount">
@@ -342,6 +353,13 @@
     </div>
     <div class="sheet-body settings-body">
       <div class="settings-group">
+        <button id="openProfileFromSettingsBtn" class="settings-action" type="button">
+          <span>👤 个人资料与统一密码</span>
+          <span class="action-arrow">›</span>
+        </button>
+      </div>
+
+      <div class="settings-group">
         <div class="settings-row">
           <div class="settings-title">每月预算</div>
           <div class="budget-input-wrap">
@@ -424,26 +442,32 @@
     </div>
   </div>
 
-  <!-- CLOUD PASSWORD LOCK SHEET -->
+  <!-- UNIFIED ACCOUNT LOGIN SHEET -->
   <div id="lockSheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="lockSheetTitle">
     <div class="sheet-handle"></div>
     <div class="sheet-header">
-      <h2 id="lockSheetTitle">输入访问密码</h2>
+      <h2 id="lockSheetTitle">登录随手记</h2>
     </div>
     <form id="lockForm" class="sheet-body">
       <div class="ios-guide" style="padding: 4px 0 12px;">
-        <div class="settings-desc">请输入访问密码以解锁并同步你的账本。</div>
+        <div class="settings-desc">使用四应用统一账号登录（一次登录在 *.gtworkout.top 下自动共享）。</div>
       </div>
       <div class="form-group">
-        <input id="lockPasswordInput" type="password" placeholder="请输入访问密码" autocomplete="current-password" required />
+        <label class="field-label" for="lockUsername">用户名</label>
+        <input id="lockUsername" type="text" placeholder="用户名（如 cangyue）" autocomplete="username" value="cangyue" required />
+      </div>
+      <div class="form-group">
+        <label class="field-label" for="lockPasswordInput">密码</label>
+        <input id="lockPasswordInput" type="password" placeholder="请输入统一账号密码" autocomplete="current-password" required />
       </div>
       <div id="lockError" class="lock-error hidden"></div>
-      <button class="btn-primary btn-full" type="submit">解锁并同步</button>
+      <button class="btn-primary btn-full" type="submit">登录并同步</button>
     </form>
   </div>
 
-  <script src="./parser.js"></script>
-  <script src="./voice.js"></script>
-  <script src="./app.js"></script>
+  <script src="./parser.js?v=120"></script>
+  <script src="./voice.js?v=120"></script>
+  <script src="./account-ui.js?v=120"></script>
+  <script src="./app.js?v=120"></script>
 </body>
 </html>

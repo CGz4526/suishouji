@@ -1878,6 +1878,7 @@ textarea {
 
 .ocr-edit-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-size: 12px;
@@ -1910,4 +1911,247 @@ textarea {
   color: var(--danger);
   font-size: 13px;
   margin: -6px 0 10px;
+}
+
+/* ---------- Header Profile Pill & PC App Links ---------- */
+.header-right-tools {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  gap: 8px;
+}
+
+.pc-app-links {
+  display: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.pc-app-pill {
+  text-decoration: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.pc-app-pill:hover {
+  color: var(--text);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.profile-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.profile-chip-btn:hover {
+  border-color: var(--accent-border);
+}
+
+.profile-chip-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.expense-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pc-row-del {
+  display: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: none;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.15s ease, transform 0.12s ease;
+}
+
+@media (max-width: 520px) {
+  .profile-chip-name {
+    display: none;
+  }
+  .profile-chip-btn {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+/* ---------- PC Desktop Adaptation (>= 900px) ---------- */
+@media (min-width: 768px) {
+  .sheet {
+    top: 50%;
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    width: min(500px, calc(100vw - 40px));
+    max-width: 500px;
+    max-height: 86vh;
+    border-radius: 22px;
+    padding-bottom: 22px;
+    transform: translate(-50%, -50%);
+    box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24);
+  }
+
+  .sheet-handle {
+    display: none;
+  }
+}
+
+@media (min-width: 960px) {
+  .app-shell {
+    max-width: 1180px;
+    height: auto;
+    min-height: 100vh;
+    background: transparent;
+  }
+
+  .app-header {
+    padding: 14px 28px;
+    border-radius: 0 0 20px 20px;
+    box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
+  }
+
+  .pc-app-links {
+    display: inline-flex;
+  }
+
+  .main-scroll {
+    padding: 24px 28px 0;
+    overflow: visible;
+  }
+
+  /* 2-Column Desktop Workspace for Expense List */
+  #viewList:not(.hidden) {
+    display: grid;
+    grid-template-columns: 360px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    gap: 16px 24px;
+    align-items: start;
+  }
+
+  #viewList .summary-card {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    position: sticky;
+    top: 86px;
+    padding: 24px 24px;
+    margin-bottom: 0;
+  }
+
+  #viewList .summary-amount {
+    font-size: 38px;
+  }
+
+  #viewList .filter-bar {
+    grid-column: 2;
+    grid-row: 1;
+    margin-bottom: 0;
+  }
+
+  #viewList .expense-list,
+  #viewList .empty-state {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .filter-bar .chip-scroll {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .expense-row {
+    padding: 14px 18px;
+  }
+
+  .expense-row:hover {
+    background: var(--surface-muted);
+  }
+
+  .pc-row-del {
+    display: inline-flex;
+  }
+
+  .expense-row:hover .pc-row-del,
+  .pc-row-del:focus {
+    opacity: 1;
+  }
+
+  /* 2-Column Desktop Analytics for Stats View */
+  #viewStats:not(.hidden) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+
+  #viewStats .stats-card:first-child {
+    grid-column: 1 / -1;
+  }
+
+  #viewStats .donut-section {
+    flex-direction: row;
+    align-items: center;
+    gap: 36px;
+    padding: 8px 12px;
+  }
+
+  #viewStats .donut-chart {
+    width: 200px;
+    height: 200px;
+    flex-shrink: 0;
+  }
+
+  #viewStats .daily-bar-chart {
+    height: 180px;
+  }
+
+  /* Centered Floating Desktop Quick-Entry Dock */
+  .quick-bar {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%);
+    width: min(760px, calc(100vw - 48px));
+    max-width: 760px;
+    border-radius: 22px;
+    border: 1px solid var(--border);
+    box-shadow: 0 16px 44px rgba(15, 23, 42, 0.14);
+    padding: 10px 16px 12px;
+  }
+
+  .scroll-spacer {
+    height: 170px;
+  }
 }

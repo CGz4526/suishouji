@@ -211,30 +211,43 @@
     let total = 0;
     let section = 0;
     let num = 0;
+    let lastUnit = 0;
+    let lastWasZero = false;
     let seen = false;
 
     for (const ch of str) {
       if (ch in CN_DIGIT) {
-        num = CN_DIGIT[ch];
+        const d = CN_DIGIT[ch];
+        if (d === 0) {
+          lastWasZero = true;
+        }
+        num = d;
         seen = true;
       } else if (ch in CN_UNIT) {
         const unit = CN_UNIT[ch];
         seen = true;
+        lastWasZero = false;
         if (unit === 10000) {
           section = (section + num) * unit;
           total += section;
           section = 0;
           num = 0;
+          lastUnit = unit;
         } else {
           if (num === 0 && unit === 10 && section === 0) num = 1;
           section += num * unit;
           num = 0;
+          lastUnit = unit;
         }
       } else {
         return null;
       }
     }
     if (!seen) return null;
+    // 处理口语省略单位：二百六=260、三千五=3500、二百零六=206
+    if (num > 0 && !lastWasZero && lastUnit >= 100) {
+      num *= lastUnit / 10;
+    }
     return total + section + num;
   }
 
@@ -286,10 +299,153 @@
     return null;
   }
 
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function formatDateObj(d) {
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function isValidYMD(y, m, d) {
+    if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(y, m - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+  }
+
+  function parseDateFromText(input) {
+    const raw = String(input || '').trim();
+    if (!raw) return null;
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const makeOffset = (days, match) => {
+      const dt = new Date(todayStart);
+      dt.setDate(dt.getDate() + days);
+      return {
+        date: formatDateObj(dt),
+        label: days === 0 ? '今天' : days === -1 ? '昨天' : days === -2 ? '前天' : days === -3 ? '大前天' : `${dt.getMonth() + 1}月${dt.getDate()}日`,
+        matched: match[0],
+        start: match.index,
+        end: match.index + match[0].length
+      };
+    };
+
+    // 1. 完整年月日：2026年12月15日 / 2026-12-15 / 2026/12/15
+    let m = raw.match(/(20\d{2})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})\s*[日号]?/);
+    if (m) {
+      const y = parseInt(m[1], 10);
+      const mo = parseInt(m[2], 10);
+      const da = parseInt(m[3], 10);
+      if (isValidYMD(y, mo, da)) {
+        return {
+          date: `${y}-${pad2(mo)}-${pad2(da)}`,
+          label: `${mo}月${da}日`,
+          matched: m[0],
+          start: m.index,
+          end: m.index + m[0].length
+        };
+      }
+    }
+
+    // 2. 几月几号/日（支持阿拉伯与中文数字）：12月15号、十二月十五日、12月5号
+    m = raw.match(/([0-9零〇一二三四五六七八九十]{1,3})\s*月\s*([0-9零〇一二三四五六七八九十]{1,3})\s*[日号]/);
+    if (m) {
+      const mo = parseChineseInt(m[1]);
+      const da = parseChineseInt(m[2]);
+      if (mo && da) {
+        let y = todayStart.getFullYear();
+        if (!isValidYMD(y, mo, da)) {
+          y -= 1;
+        }
+        if (isValidYMD(y, mo, da)) {
+          const dt = new Date(y, mo - 1, da);
+          // 如果明显在未来超过 3 天，默认指去年
+          if (dt.getTime() - todayStart.getTime() > 3 * 86400000) {
+            y -= 1;
+          }
+          if (isValidYMD(y, mo, da)) {
+            return {
+              date: `${y}-${pad2(mo)}-${pad2(da)}`,
+              label: `${mo}月${da}日`,
+              matched: m[0],
+              start: m.index,
+              end: m.index + m[0].length
+            };
+          }
+        }
+      }
+    }
+
+    // 3. 相对日期：大前天 / 前天 / 昨天 / 今天 / N天前
+    m = raw.match(/大前天的?/);
+    if (m) return makeOffset(-3, m);
+    m = raw.match(/(?:前天|前日)的?/);
+    if (m) return makeOffset(-2, m);
+    m = raw.match(/(?:昨天|昨日|昨儿)的?/);
+    if (m) return makeOffset(-1, m);
+    m = raw.match(/(?:今天|今日)的?/);
+    if (m) return makeOffset(0, m);
+
+    m = raw.match(/([0-9一二两三四五六七八九十百]{1,3})\s*天前/);
+    if (m) {
+      const n = parseChineseInt(m[1]);
+      if (n && n >= 1 && n <= 365) {
+        return makeOffset(-n, m);
+      }
+    }
+
+    // 4. 周几：上周一 / 这周五 / 上星期天 / 周三
+    const wkMap = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '日': 7, '天': 7 };
+    m = raw.match(/(上|本|这)?(?:周|星期|礼拜)([一二三四五六日天])/);
+    if (m) {
+      const prefix = m[1] || '';
+      const targetDow = wkMap[m[2]];
+      const curDow = todayStart.getDay() === 0 ? 7 : todayStart.getDay();
+      let diff = targetDow - curDow;
+      if (prefix === '上') {
+        diff -= 7;
+      } else if (!prefix && diff > 0) {
+        diff -= 7;
+      }
+      if (diff <= 0) {
+        return makeOffset(diff, m);
+      }
+    }
+
+    // 5. 单独的几号/几日：15号 / 十五号 / 5日（若在未来则取上个月）
+    m = raw.match(/([0-9零〇一二三四五六七八九十]{1,3})\s*[号日]/);
+    if (m) {
+      const da = parseChineseInt(m[1]);
+      if (da && da >= 1 && da <= 31) {
+        let y = todayStart.getFullYear();
+        let mo = todayStart.getMonth() + 1;
+        if (da > todayStart.getDate()) {
+          mo -= 1;
+          if (mo < 1) {
+            mo = 12;
+            y -= 1;
+          }
+        }
+        if (isValidYMD(y, mo, da)) {
+          return {
+            date: `${y}-${pad2(mo)}-${pad2(da)}`,
+            label: `${mo}月${da}日`,
+            matched: m[0],
+            start: m.index,
+            end: m.index + m[0].length
+          };
+        }
+      }
+    }
+
+    return null;
+  }
+
   function cleanItemName(name) {
     let s = String(name || '')
       .replace(/[，。！？、,.!?;；:：¥￥]/g, ' ')
-      .replace(/(?:今天|刚刚|刚才|中午|早上|晚上|下午|上午|昨天的?|花了|花去|用掉|消费了?|支付了?|付了?|一共|总共|共计|大概|差不多|大约|约)/g, ' ')
+      .replace(/(?:今天|刚刚|刚才|中午|早上|晚上|下午|上午|昨天的?|前天的?|大前天的?|花了|花去|用掉|消费了?|支付了?|付了?|一共|总共|共计|大概|差不多|大约|约)/g, ' ')
       .replace(/(?:吃了|喝了|买了)/g, ' ')
       .replace(/(?:人民币|块钱)/g, ' ')
       .replace(/(?:^|[\s\d])(?:块|元|毛|角|分)(?=$|\s)/g, ' ')
@@ -310,7 +466,13 @@
     const raw = String(input || '').trim();
     if (!raw) return null;
 
-    // 1. 先尝试匹配带货币单位的阿拉伯/中文数字，如 "28块5" "19.9元" "五十块" "六十八"
+    // 0. 先提取并移除日期，避免 "12月15号午饭28" 把日期当成金额
+    const dateInfo = parseDateFromText(raw);
+    const textNoDate = dateInfo
+      ? (raw.slice(0, dateInfo.start) + ' ' + raw.slice(dateInfo.end)).trim()
+      : raw;
+
+    // 1. 匹配带货币单位的阿拉伯/中文数字，如 "28块5" "19.9元" "五十块" "六十八"
     const patterns = [
       // 阿拉伯数字 + 块/元 + 角/毛
       /(\d+(?:\.\d{1,2})?\s*(?:块|元)(?:\s*\d\s*(?:毛|角)?)?)/,
@@ -330,7 +492,7 @@
     let matchIndex = -1;
 
     for (const re of patterns) {
-      const m = raw.match(re);
+      const m = textNoDate.match(re);
       if (m) {
         const candidate = m[1] || m[0];
         const parsed = parsePriceValue(candidate);
@@ -347,7 +509,7 @@
       return null;
     }
 
-    const withoutPrice = (raw.slice(0, matchIndex) + ' ' + raw.slice(matchIndex + matchedToken.length)).trim();
+    const withoutPrice = (textNoDate.slice(0, matchIndex) + ' ' + textNoDate.slice(matchIndex + matchedToken.length)).trim();
     let name = cleanItemName(withoutPrice);
     if (!name) {
       name = '日常支出';
@@ -357,12 +519,14 @@
       name = name.slice(0, 20);
     }
 
-    const category = detectCategory(name + ' ' + raw);
+    const category = detectCategory(name + ' ' + textNoDate);
     return {
       raw,
       name,
       price: Math.round(price * 100) / 100,
-      category
+      category,
+      date: dateInfo ? dateInfo.date : null,
+      dateLabel: dateInfo ? dateInfo.label : null
     };
   }
 
@@ -371,6 +535,7 @@
     getCategory,
     detectCategory,
     parsePriceValue,
+    parseDateFromText,
     parseExpenseText
   };
 })(window);

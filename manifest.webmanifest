@@ -1,7 +1,7 @@
 {
   "name": "随手记 - 极简记账",
   "short_name": "随手记",
-  "description": "专为 iPhone 优化的极简记账网页应用，快速记录花销与价格，预留语音智能识别。",
+  "description": "专为 iPhone 优化的极简记账应用，支持语音记账、订单截图识别与云端同步。",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

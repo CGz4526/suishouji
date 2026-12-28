@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = 'v1.11';
+  const APP_VERSION = 'v1.2.0';
   const STORAGE_KEY = 'suishouji_expenses_v1';
   const SETTINGS_KEY = 'suishouji_settings_v1';
   const INIT_KEY = 'suishouji_initialized_v1';
@@ -136,7 +136,17 @@
     const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
     if (dateStr === today) return `今天 · ${m}月${d}日`;
     if (dateStr === yesterday) return `昨天 · ${m}月${d}日`;
-    return `${m}月${d}日 ${weekdays[dt.getDay()]}`;
+    const yearPrefix = y !== new Date().getFullYear() ? `${y}年` : '';
+    return `${yearPrefix}${m}月${d}日 ${weekdays[dt.getDay()]}`;
+  }
+
+  async function safeReadJson(res) {
+    const text = await res.text();
+    try {
+      return text ? JSON.parse(text) : {};
+    } catch (_) {
+      return { error: `服务器返回异常 (${res.status})` };
+    }
   }
 
   function generateId() {
@@ -218,6 +228,8 @@
     cloud: {
       available: false,
       authRequired: false,
+      authenticated: false,
+      user: null,
       ocrConfigured: false,
       asrConfigured: false,
       model: '',
@@ -237,6 +249,10 @@
     monthPickerBtn: $('monthPickerBtn'),
     tabList: $('tabList'),
     tabStats: $('tabStats'),
+    profileBtn: $('profileBtn'),
+    headerAvatar: $('headerAvatar'),
+    headerUserName: $('headerUserName'),
+    openProfileFromSettingsBtn: $('openProfileFromSettingsBtn'),
     settingsBtn: $('settingsBtn'),
     viewList: $('viewList'),
     viewStats: $('viewStats'),
@@ -287,6 +303,7 @@
     logoutCloudBtn: $('logoutCloudBtn'),
     lockSheet: $('lockSheet'),
     lockForm: $('lockForm'),
+    lockUsername: $('lockUsername'),
     lockPasswordInput: $('lockPasswordInput'),
     lockError: $('lockError'),
     toast: $('toast'),
@@ -511,7 +528,10 @@
                       <div class="expense-sub">${escapeHtml(sub)}</div>
                     </div>
                   </div>
-                  <div class="expense-price">${formatMoney(item.price)}</div>
+                  <div class="expense-right">
+                    <div class="expense-price">${formatMoney(item.price)}</div>
+                    <button class="pc-row-del" type="button" data-del-id="${escapeHtml(item.id)}" title="删除这笔记录" aria-label="删除">×</button>
+                  </div>
                 </div>
               </div>`;
           })
@@ -595,8 +615,9 @@
     dom.statsMonthTotal.textContent = formatMoney(total);
 
     const daysInMonth = new Date(state.year, state.month, 0).getDate();
-    const isCurrentMonth = state.year === now.getFullYear() && state.month === now.getMonth() + 1;
-    const elapsedDays = isCurrentMonth ? Math.max(1, now.getDate()) : daysInMonth;
+    const currentDate = new Date();
+    const isCurrentMonth = state.year === currentDate.getFullYear() && state.month === currentDate.getMonth() + 1;
+    const elapsedDays = isCurrentMonth ? Math.max(1, currentDate.getDate()) : daysInMonth;
     dom.statsDailyAvg.textContent = `¥${formatMoney(total / elapsedDays)}`;
 
     // Category breakdown
@@ -712,7 +733,8 @@
       return false;
     }
     const cleanName = String(name || '').trim() || '日常支出';
-    const recordDate = date || (state.year === now.getFullYear() && state.month === now.getMonth() + 1 ? getTodayStr() : `${state.year}-${pad2(state.month)}-01`);
+    const currentDate = new Date();
+    const recordDate = date || (state.year === currentDate.getFullYear() && state.month === currentDate.getMonth() + 1 ? getTodayStr() : `${state.year}-${pad2(state.month)}-01`);
     const item = {
       id: generateId(),
       name: cleanName,
@@ -731,7 +753,8 @@
     state.year = ry;
     state.month = rm;
     render();
-    showToast(`已记：${item.name} ¥${formatMoneyShort(item.price)}`);
+    const dateNote = recordDate !== getTodayStr() ? `（${Number(recordDate.split('-')[1])}月${Number(recordDate.split('-')[2])}日）` : '';
+    showToast(`已记：${item.name} ¥${formatMoneyShort(item.price)}${dateNote}`);
     return true;
   }
 
@@ -767,7 +790,8 @@
       const effectiveCatId = state.selectedQuickCategory || parsed.category;
       const cat = ExpenseParser.getCategory(effectiveCatId);
       const modeLabel = state.selectedQuickCategory ? '手动分类' : '自动识别';
-      dom.parsePreviewText.textContent = `${cat.emoji} ${parsed.name} · ¥${formatMoneyShort(parsed.price)}（${modeLabel}）`;
+      const datePart = parsed.dateLabel && parsed.date !== getTodayStr() ? ` · ${parsed.dateLabel}` : '';
+      dom.parsePreviewText.textContent = `${cat.emoji} ${parsed.name} · ¥${formatMoneyShort(parsed.price)}${datePart}（${modeLabel}）`;
       dom.parsePreview.classList.remove('hidden');
     } else if (state.selectedQuickCategory) {
       const cat = ExpenseParser.getCategory(state.selectedQuickCategory);
@@ -816,7 +840,8 @@
       const cat = ExpenseParser.getCategory(parsed.category);
       dom.parsedCatIcon.textContent = cat.emoji;
       dom.parsedName.textContent = parsed.name;
-      dom.parsedCatName.textContent = cat.name;
+      const dateSuffix = parsed.dateLabel ? ` · ${parsed.dateLabel}` : ' · 今天';
+      dom.parsedCatName.textContent = `${cat.name}${dateSuffix}`;
       dom.parsedPrice.textContent = `¥${formatMoney(parsed.price)}`;
       dom.voiceParsedCard.classList.remove('hidden');
     } else {
@@ -892,6 +917,8 @@
       state.view = 'list';
       dom.tabList.classList.add('active');
       dom.tabStats.classList.remove('active');
+      dom.tabList.setAttribute('aria-selected', 'true');
+      dom.tabStats.setAttribute('aria-selected', 'false');
       render();
     });
 
@@ -899,6 +926,8 @@
       state.view = 'stats';
       dom.tabStats.classList.add('active');
       dom.tabList.classList.remove('active');
+      dom.tabStats.setAttribute('aria-selected', 'true');
+      dom.tabList.setAttribute('aria-selected', 'false');
       render();
     });
 
@@ -989,16 +1018,26 @@
       let name = rawName;
       let price = rawPrice ? parseFloat(rawPrice) : null;
       let category = state.selectedQuickCategory || null;
+      let date = null;
 
       if (rawName && !rawPrice) {
         const parsed = ExpenseParser.parseExpenseText(rawName);
         if (parsed) {
           name = parsed.name;
           price = parsed.price;
+          date = parsed.date || null;
           // 优先使用用户手选分类；未手选时才使用自动拆分识别出的分类
           if (!category) {
             category = parsed.category;
           }
+        }
+      } else if (rawName && rawPrice) {
+        // 分开填了金额时，也尝试识别名称里的日期（如「昨天午饭」+「28」）
+        const dateInfo = ExpenseParser.parseDateFromText(rawName);
+        if (dateInfo) {
+          date = dateInfo.date;
+          const stripped = (rawName.slice(0, dateInfo.start) + ' ' + rawName.slice(dateInfo.end)).replace(/\s+/g, ' ').trim();
+          if (stripped) name = stripped;
         }
       }
 
@@ -1008,7 +1047,7 @@
         return;
       }
 
-      if (addExpense({ name: name || '日常支出', price, category })) {
+      if (addExpense({ name: name || '日常支出', price, category, date })) {
         dom.quickName.value = '';
         dom.quickPrice.value = '';
         state.selectedQuickCategory = null;
@@ -1080,7 +1119,7 @@
         name: state.voiceParsed.name,
         price: state.voiceParsed.price,
         category: state.voiceParsed.category,
-        date: getTodayStr()
+        date: state.voiceParsed.date || getTodayStr()
       });
       if (ok) {
         dom.voiceTranscript.value = '';
@@ -1091,7 +1130,7 @@
 
     dom.voiceEditBtn.addEventListener('click', () => {
       if (!state.voiceParsed) return;
-      const data = { ...state.voiceParsed, date: getTodayStr() };
+      const data = { ...state.voiceParsed, date: state.voiceParsed.date || getTodayStr() };
       dom.voiceTranscript.value = '';
       state.voiceParsed = null;
       openEditSheet(data);
@@ -1129,10 +1168,14 @@
         const idx = state.expenses.findIndex((i) => i.id === id);
         if (idx !== -1) {
           state.expenses[idx] = { ...state.expenses[idx], name, price, category, date, note };
+          const [ry, rm] = date.split('-').map(Number);
+          const movedMonth = ry !== state.year || rm !== state.month;
+          state.year = ry;
+          state.month = rm;
           saveExpenses();
           render();
           closeAllSheets();
-          showToast('已保存修改');
+          showToast(movedMonth ? `已保存并切换到 ${ry}年${rm}月` : '已保存修改');
         }
       } else {
         if (addExpense({ name, price, category, date, note })) {
@@ -1182,36 +1225,71 @@
       });
     }
 
-    dom.logoutCloudBtn.addEventListener('click', () => {
+    dom.logoutCloudBtn.addEventListener('click', async () => {
+      clearTimeout(state.cloud.syncTimer);
+      try {
+        await fetch('./api/account/logout', { method: 'POST', credentials: 'same-origin' });
+      } catch (_) {}
       state.cloud.token = '';
+      state.cloud.authenticated = false;
       localStorage.removeItem(TOKEN_KEY);
       closeAllSheets();
       openSheet(dom.lockSheet);
     });
 
-    // Cloud lock form
+    if (dom.profileBtn) {
+      dom.profileBtn.addEventListener('click', () => {
+        if (state.cloud.available && state.cloud.authRequired && !isAuthedClient()) {
+          openSheet(dom.lockSheet);
+          return;
+        }
+        if (accountModal) accountModal.open(state.cloud.user);
+      });
+    }
+
+    if (dom.openProfileFromSettingsBtn) {
+      dom.openProfileFromSettingsBtn.addEventListener('click', () => {
+        closeAllSheets();
+        if (accountModal) accountModal.open(state.cloud.user);
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (state.cloud.available && state.cloud.authRequired && !isAuthedClient() && !dom.lockSheet.classList.contains('hidden')) {
+          return;
+        }
+        closeAllSheets();
+      }
+    });
+
+    // Unified account lock form
     dom.lockForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       dom.lockError.classList.add('hidden');
+      const username = dom.lockUsername ? dom.lockUsername.value.trim() : 'cangyue';
       const password = dom.lockPasswordInput.value;
       try {
-        const res = await fetch('./api/auth/login', {
+        const res = await fetch('./api/account/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password })
+          credentials: 'same-origin',
+          body: JSON.stringify({ username, password })
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
         if (!res.ok) {
-          dom.lockError.textContent = data.error || '密码不正确';
+          dom.lockError.textContent = data.error || '用户名或密码不正确';
           dom.lockError.classList.remove('hidden');
           return;
         }
         state.cloud.token = data.token || '';
+        state.cloud.authenticated = true;
+        if (data.user) renderUserIdentity(data.user);
         localStorage.setItem(TOKEN_KEY, state.cloud.token);
         dom.lockPasswordInput.value = '';
         closeAllSheets();
         await pullCloudData();
-        showToast('已解锁并同步云端账本');
+        showToast('已登录并同步云端账本');
       } catch (_) {
         dom.lockError.textContent = '网络错误，请稍后重试';
         dom.lockError.classList.remove('hidden');
@@ -1220,7 +1298,7 @@
 
     // OCR Order Screenshot Import
     dom.ocrTriggerBtn.addEventListener('click', () => {
-      if (state.cloud.available && state.cloud.authRequired && !state.cloud.token) {
+      if (state.cloud.available && state.cloud.authRequired && !isAuthedClient()) {
         openSheet(dom.lockSheet);
         return;
       }
@@ -1307,11 +1385,21 @@
           price: Math.round(Number(it.price) * 100) / 100,
           category: it.category || 'other',
           date: it.date || getTodayStr(),
-          note: '截图导入',
+          note: '',
           createdAt: nowTs + idx
         });
       });
       localStorage.setItem(INIT_KEY, '1');
+      // 切换到所导入订单里最新的月份，方便用户立刻看到结果
+      const latestDate = selected
+        .map((it) => it.date || getTodayStr())
+        .sort()
+        .pop();
+      if (latestDate && /^\d{4}-\d{2}-\d{2}$/.test(latestDate)) {
+        const [ry, rm] = latestDate.split('-').map(Number);
+        state.year = ry;
+        state.month = rm;
+      }
       saveExpenses();
       state.ocrItems = [];
       dom.ocrResultWrap.classList.add('hidden');
@@ -1328,11 +1416,19 @@
       renderThemeSwatches();
     });
 
-    dom.budgetInput.addEventListener('change', () => {
+    const updateBudgetFromInput = () => {
       const val = Math.max(0, Number(dom.budgetInput.value) || 0);
       state.settings.budget = val;
       saveSettings();
       renderSummary(getMonthExpenses());
+    };
+    dom.budgetInput.addEventListener('change', updateBudgetFromInput);
+    dom.budgetInput.addEventListener('input', () => {
+      const val = Math.max(0, Number(dom.budgetInput.value) || 0);
+      state.settings.budget = val;
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+      renderSummary(getMonthExpenses());
+      scheduleCloudSync();
     });
 
     dom.exportCsvBtn.addEventListener('click', exportCsv);
@@ -1352,6 +1448,7 @@
             state.settings = { ...state.settings, ...data.settings };
           }
           localStorage.setItem(INIT_KEY, '1');
+          clearTimeout(state.cloud.syncTimer);
           saveExpenses();
           saveSettings();
           render();
@@ -1375,8 +1472,13 @@
       showToast('已清空全部数据');
     });
 
-    // Close sheets
-    dom.sheetBackdrop.addEventListener('click', () => closeAllSheets());
+    // Close sheets (locked screen cannot be bypassed by tapping backdrop)
+    dom.sheetBackdrop.addEventListener('click', () => {
+      if (state.cloud.available && state.cloud.authRequired && !isAuthedClient() && !dom.lockSheet.classList.contains('hidden')) {
+        return;
+      }
+      closeAllSheets();
+    });
     document.querySelectorAll('[data-close-sheet]').forEach((btn) => {
       btn.addEventListener('click', () => closeAllSheets());
     });
@@ -1393,7 +1495,43 @@
     ).join('');
   }
 
-  // ---------- Cloud Sync ----------
+  // ---------- Unified Account UI & Cloud Sync ----------
+  function isAuthedClient() {
+    return Boolean(state.cloud.authenticated || state.cloud.token);
+  }
+
+  function renderUserIdentity(user) {
+    state.cloud.user = user || state.cloud.user || { username: 'cangyue', displayName: '香布布', avatar: '', bio: '' };
+    const u = state.cloud.user;
+    if (window.UnifiedAccountUI && dom.headerAvatar) {
+      dom.headerAvatar.innerHTML = window.UnifiedAccountUI.renderAvatarHtml(u, 24);
+    }
+    if (dom.headerUserName) {
+      dom.headerUserName.textContent = u.displayName || u.username || '香布布';
+    }
+  }
+
+  const accountModal = window.UnifiedAccountUI
+    ? window.UnifiedAccountUI.createAccountModal({
+        currentAppId: 'money',
+        getToken: () => state.cloud.token,
+        setToken: (t) => {
+          state.cloud.token = t || '';
+          if (t) localStorage.setItem(TOKEN_KEY, t);
+          else localStorage.removeItem(TOKEN_KEY);
+        },
+        onUserUpdated: (u) => renderUserIdentity(u),
+        onLogout: () => {
+          clearTimeout(state.cloud.syncTimer);
+          state.cloud.authenticated = false;
+          state.cloud.token = '';
+          localStorage.removeItem(TOKEN_KEY);
+          openSheet(dom.lockSheet);
+        },
+        onToast: (msg) => showToast(msg),
+      })
+    : null;
+
   function authHeaders(extra = {}) {
     const h = { ...extra };
     if (state.cloud.token) h.Authorization = `Bearer ${state.cloud.token}`;
@@ -1428,19 +1566,21 @@
 
   async function initCloud() {
     try {
-      const res = await fetch('./api/health', { cache: 'no-store' });
+      const res = await fetch('./api/health', { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
       if (!res.ok) return;
       const health = await res.json();
       if (!health || health.mode !== 'cloud') return;
       state.cloud.available = true;
       state.cloud.authRequired = Boolean(health.authRequired);
+      state.cloud.authenticated = Boolean(health.authenticated);
+      if (health.user) renderUserIdentity(health.user);
       state.cloud.ocrConfigured = Boolean(health.ocrConfigured);
       state.cloud.asrConfigured = Boolean(health.asrConfigured);
       state.cloud.model = health.model || '';
       state.cloud.asrModel = health.asrModel || '';
       updateCloudStatusUI();
 
-      if (state.cloud.authRequired && !state.cloud.token) {
+      if (state.cloud.authRequired && !isAuthedClient()) {
         openSheet(dom.lockSheet);
         return;
       }
@@ -1452,9 +1592,12 @@
 
   async function pullCloudData(manual) {
     if (!state.cloud.available) return false;
+    // 取消待发送的防抖上传，避免拉取后被旧本地状态覆盖
+    clearTimeout(state.cloud.syncTimer);
     try {
-      const res = await fetch('./api/data', { headers: authHeaders(), cache: 'no-store' });
+      const res = await fetch('./api/data', { headers: authHeaders(), credentials: 'same-origin', cache: 'no-store' });
       if (res.status === 401) {
+        state.cloud.authenticated = false;
         state.cloud.token = '';
         localStorage.removeItem(TOKEN_KEY);
         openSheet(dom.lockSheet);
@@ -1487,7 +1630,7 @@
 
   function scheduleCloudSync() {
     if (!state.cloud.available) return;
-    if (state.cloud.authRequired && !state.cloud.token) return;
+    if (state.cloud.authRequired && !isAuthedClient()) return;
     setSyncDot('syncing');
     clearTimeout(state.cloud.syncTimer);
     state.cloud.syncTimer = setTimeout(() => pushCloudData(false), 600);
@@ -1495,7 +1638,7 @@
 
   async function pushCloudData(manual) {
     if (!state.cloud.available) return;
-    if (state.cloud.authRequired && !state.cloud.token) {
+    if (state.cloud.authRequired && !isAuthedClient()) {
       if (manual) openSheet(dom.lockSheet);
       return;
     }
@@ -1505,10 +1648,12 @@
       const res = await fetch('./api/data', {
         method: 'PUT',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
+        credentials: 'same-origin',
         body: JSON.stringify({ expenses: state.expenses, settings: state.settings })
       });
       if (res.status === 401) {
         state.cloud.syncing = false;
+        state.cloud.authenticated = false;
         state.cloud.token = '';
         localStorage.removeItem(TOKEN_KEY);
         setSyncDot('error');
@@ -1568,7 +1713,7 @@
   }
 
   async function startCloudRecording() {
-    if (state.cloud.authRequired && !state.cloud.token) {
+    if (state.cloud.authRequired && !isAuthedClient()) {
       openSheet(dom.lockSheet);
       return;
     }
@@ -1612,9 +1757,10 @@
           const res = await fetch('./api/asr', {
             method: 'POST',
             headers: authHeaders({ 'Content-Type': 'application/json' }),
+            credentials: 'same-origin',
             body: JSON.stringify({ audioBase64, mimeType: usedMime })
           });
-          const data = await res.json();
+          const data = await safeReadJson(res);
           if (res.status === 401) {
             state.cloud.token = '';
             localStorage.removeItem(TOKEN_KEY);
@@ -1713,9 +1859,17 @@
         const res = await fetch('./api/ocr-orders', {
           method: 'POST',
           headers: authHeaders({ 'Content-Type': 'application/json' }),
+          credentials: 'same-origin',
           body: JSON.stringify({ images: [{ dataUrl }] })
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
+        if (res.status === 401) {
+          state.cloud.token = '';
+          localStorage.removeItem(TOKEN_KEY);
+          dom.ocrChooseBtn.disabled = false;
+          openSheet(dom.lockSheet);
+          return;
+        }
         if (!res.ok) {
           throw new Error(data.error || '识别失败');
         }
@@ -1774,7 +1928,9 @@
     ).join('');
     dom.ocrItemsList.innerHTML = state.ocrItems
       .map(
-        (it, idx) => `
+        (it, idx) => {
+          const safeCat = ExpenseParser.getCategory(it.category).id;
+          return `
           <div class="ocr-item-card" data-ocr-idx="${idx}">
             <input class="ocr-item-check" type="checkbox"${it.checked ? ' checked' : ''} />
             <div class="ocr-item-main">
@@ -1783,11 +1939,12 @@
                 <input class="ocr-edit-price" type="number" step="0.01" inputmode="decimal" value="${it.price}" />
               </div>
               <div class="ocr-edit-meta">
-                <select class="ocr-edit-cat" data-val="${it.category}">${catOptions.replace(`value="${it.category}"`, `value="${it.category}" selected`)}</select>
-                <input class="ocr-edit-date" type="date" value="${it.date}" />
+                <select class="ocr-edit-cat" data-val="${safeCat}">${catOptions.replace(`value="${safeCat}"`, `value="${safeCat}" selected`)}</select>
+                <input class="ocr-edit-date" type="date" value="${escapeHtml(it.date)}" />
               </div>
             </div>
-          </div>`
+          </div>`;
+        }
       )
       .join('');
     updateOcrSummary();
@@ -1800,6 +1957,7 @@
 
   // ---------- Init ----------
   state.settings.theme = applyTheme(state.settings.theme);
+  renderUserIdentity(state.cloud.user);
   bindEvents();
   render();
   initCloud();
